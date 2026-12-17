@@ -53,7 +53,16 @@ export function createStage(canvas) {
       let mesh;
       if (p.k === 'box' || p.k === 'gate') mesh = BABYLON.MeshBuilder.CreateBox('b', { width: p.size.x, height: p.size.y, depth: p.size.z }, scene);
       else if (p.k === 'cyl') mesh = BABYLON.MeshBuilder.CreateCylinder('c', { diameter: p.d, height: p.h, tessellation: 14 }, scene);
-      else if (p.k === 'bumper') {
+      else if (p.k === 'mesh') {         // a curved surface: kept as its own mesh, with normals that shade it smoothly
+        mesh = new BABYLON.Mesh('t', scene);
+        const data = new BABYLON.VertexData();
+        data.positions = p.verts; data.indices = p.idx; data.normals = [];
+        BABYLON.VertexData.ComputeNormals(p.verts, p.idx, data.normals);
+        data.applyToMesh(mesh);
+        mesh.position.copyFrom(p.pos); mesh.material = mats[p.g]; mesh.receiveShadows = true;
+        shadows.addShadowCaster(mesh); trackMeshes.push(mesh);
+        continue;
+      } else if (p.k === 'bumper') {
         mesh = BABYLON.MeshBuilder.CreateCylinder('bumper', { diameter: 2 * p.r, height: 0.7, tessellation: 32 }, scene);
         mesh.position.copyFrom(p.vpos); mesh.rotationQuaternion = p.q.clone();
         mesh.material = mat('bm', '#c8452f'); mesh.receiveShadows = true;

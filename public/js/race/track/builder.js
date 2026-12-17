@@ -2,7 +2,7 @@ import { V3, Q, UP } from '../lib.js';
 import { W, WALL_T, WALL_H, FLOOR_T, EXT } from '../constants.js';
 
 // Builder: lays parts relative to an entry frame. Local axes: x = right, y = up, z = forward.
-// Parts are plain data: { k: 'box' | 'ball' | 'cyl' | 'zone' | 'gate' | 'bumper' | 'mover', pos, … } in world space.
+// Parts are plain data: { k: 'box' | 'ball' | 'cyl' | 'mesh' | 'zone' | 'gate' | 'bumper' | 'mover', pos, … } in world space.
 export class Builder {
   constructor(frame, parent) {
     const s = Math.sin(frame.yaw), c = Math.cos(frame.yaw);
@@ -18,6 +18,38 @@ export class Builder {
   box(size, pos, q, g, solid) { this.parts.push({ k: 'box', size, pos, q: q.clone(), g, solid: solid !== false }); }
   ball(r, pos) { this.parts.push({ k: 'ball', r, pos }); }
   cyl(d, h, pos, q, g) { this.parts.push({ k: 'cyl', d, h, pos, q: q.clone(), g }); }
+  // Triangle mesh through world points: `idx` holds three point numbers per triangle, and `solid` the triangles
+  // marbles collide with when that is not all of them. Stored as flat coordinates relative to the first point,
+  // which is what both the physics and the renderer take.
+  mesh(points, idx, g, solid) {
+    const pos = points[0].clone(), verts = [];
+    for (const p of points) verts.push(p.x - pos.x, p.y - pos.y, p.z - pos.z);
+    this.parts.push({ k: 'mesh', pos, verts, idx, solid, g });
+  }
+  // Sweeps an outline along a path into one mesh: the way to make a surface that is truly curved.
+  // `rings` are the stations along the path, each { p, x, y }: a point and the two unit directions the outline is
+  // drawn in, with x × y pointing on down the path. `sides` are the pieces of the outline, each a list of [x, y]
+  // points walked clockwise round the solid (left to right along its top). The surface is smooth along a side and
+  // along the path, and creased between sides. Options: `caps` closes both ends of a convex outline; `solid` lists
+  // the sides marbles can touch (by position in `sides`), so the physics skips the rest.
+  sweep(rings, sides, g, { caps = false, solid = null } = {}) {
+    const pts = [], idx = [], hard = solid && [], at = (r, [x, y]) => r.p.add(r.x.scale(x)).add(r.y.scale(y));
+    sides.forEach((side, n) => {
+      const base = pts.length, m = side.length, first = idx.length;
+      for (const r of rings) for (const xy of side) pts.push(at(r, xy));
+      for (let i = 0; i < rings.length - 1; i++) for (let j = 0; j < m - 1; j++) {
+        const a = base + i * m + j, b = a + m;
+        idx.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+      if (hard && solid.includes(n)) hard.push(...idx.slice(first));
+    });
+    if (caps) for (const [r, flip] of [[rings[0], false], [rings[rings.length - 1], true]]) {
+      const base = pts.length;
+      for (const side of sides) pts.push(at(r, side[0]));
+      for (let j = 1; j < sides.length - 1; j++) idx.push(base, base + (flip ? j + 1 : j), base + (flip ? j : j + 1));
+    }
+    this.mesh(pts, idx, g, hard || undefined);
+  }
   basis(a, b) {
     const d = b.subtract(a), len = d.length(), fwd = d.scale(1 / len);
     const right = V3.Cross(UP, fwd).normalize(), up = V3.Cross(fwd, right);
@@ -78,3 +110,6 @@ export class Builder {
     return { m, pt: (x, z, up) => A.add(m.right.scale(x)).add(m.fwd.scale(z)).add(m.up.scale(up)), exit: this.exit(0, y2 - 0.15, zE + 1.2) };
   }
 }
+
+// The four sides of a rectangle, as an outline for Builder.sweep.
+export const rectSides = (x0, y0, x1, y1) => [[[x0, y1], [x1, y1]], [[x1, y1], [x1, y0]], [[x1, y0], [x0, y0]], [[x0, y0], [x0, y1]]];

@@ -8,6 +8,20 @@ import { MODULES } from './modules.js';
 
 // Calls cb(x, yLow, yHigh, z) for points covering a part, about every half unit.
 function samplePart(p, cb) {
+  if (p.k === 'mesh') {                  // points across every triangle
+    const v = p.verts, px = p.pos.x, py = p.pos.y, pz = p.pos.z;
+    for (let t = 0; t < p.idx.length; t += 3) {
+      const a = 3 * p.idx[t], b = 3 * p.idx[t + 1], c = 3 * p.idx[t + 2];
+      const longest = Math.max(Math.hypot(v[a] - v[b], v[a + 1] - v[b + 1], v[a + 2] - v[b + 2]), Math.hypot(v[a] - v[c], v[a + 1] - v[c + 1], v[a + 2] - v[c + 2]),
+        Math.hypot(v[b] - v[c], v[b + 1] - v[c + 1], v[b + 2] - v[c + 2]));
+      const n = Math.max(1, Math.ceil(longest * 2));
+      for (let i = 0; i <= n; i++) for (let j = 0; j <= n - i; j++) {
+        const wb = i / n, wc = j / n, wa = 1 - wb - wc, y = py + v[a + 1] * wa + v[b + 1] * wb + v[c + 1] * wc;
+        cb(px + v[a] * wa + v[b] * wb + v[c] * wc, y, y, pz + v[a + 2] * wa + v[b + 2] * wb + v[c + 2] * wc);
+      }
+    }
+    return;
+  }
   if (p.k !== 'box' && p.k !== 'gate') {
     const h = p.k === 'cyl' ? p.h / 2 : p.r;
     cb(p.pos.x, p.pos.y - h, p.pos.y + h, p.pos.z); return;
