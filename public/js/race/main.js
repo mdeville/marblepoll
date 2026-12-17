@@ -18,6 +18,7 @@ const race = new Race(stage, {
 let poll = null, teams = [];             // teams: the poll's teams that have marbles, each with its row in the card
 let decided = false;                     // a winner is on screen (this race's, or the recorded one)
 let overview = false;                    // camera: the whole track, not one marble
+let free = false;                        // camera: moved with the keyboard, following nothing
 let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /* ---------- the winner ---------- */
@@ -52,15 +53,35 @@ function build(seed) {
 /* ---------- controls ---------- */
 setPressed($('pause'), paused); $('pause').textContent = paused ? 'Play' : 'Pause';
 $('pause').onclick = () => { paused = !paused; setPressed($('pause'), paused); $('pause').textContent = paused ? 'Play' : 'Pause'; };
-$('overview').onclick = () => { overview = !overview; setPressed($('overview'), overview); stage.zoom(overview); };
+$('overview').onclick = () => { free = false; overview = !overview; setPressed($('overview'), overview); stage.zoom(overview); };
 // Next steps one marble back in the running order, Previous one marble forward; the leader is the default.
 function step(by) {
   if (!race.track) return;
+  free = false;
   race.stepFollow(by);
   if (overview) { overview = false; setPressed($('overview'), false); stage.zoom(false); }
 }
 $('next').onclick = () => step(1);
 $('prev').onclick = () => step(-1);
+
+/* ---------- free camera (keyboard) ---------- */
+// W A S D slide the view, Q and E lower and raise it, Shift goes faster. The first of these keys takes the camera
+// off the marble it follows; Escape, Previous, Next or Overview hands it back. Keys are read by position
+// (event.code), so they sit under the same fingers on every layout: Z Q S D on AZERTY.
+const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE'], held = new Set();
+let fast = false;                        // Shift is down
+const axis = (plus, minus) => (held.has(plus) ? 1 : 0) - (held.has(minus) ? 1 : 0);
+addEventListener('keydown', e => {
+  fast = e.shiftKey;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;        // leave browser shortcuts alone
+  if (e.code === 'Escape' && free) { free = false; return; }
+  if (!MOVE_KEYS.includes(e.code) || !race.track) return;
+  held.add(e.code);
+  free = true;
+  if (overview) { overview = false; setPressed($('overview'), false); }
+});
+addEventListener('keyup', e => { fast = e.shiftKey; held.delete(e.code); });
+addEventListener('blur', () => { fast = false; held.clear(); });
 
 /* ---------- the poll: one team of marbles per option, sized by its votes ---------- */
 $('back').href = '/p/' + pollId + (key ? '/admin?key=' + encodeURIComponent(key) : '');
@@ -94,11 +115,13 @@ stage.onFrame((dt, now) => {
   if (!paused) race.tick(dt);
   stage.animateParts(now);
   const target = race.manual || race.leader;
-  stage.follow(!overview && target && target.live ? target.mesh.position : overview ? stage.home : race.track.pen.p, dt);
+  if (free) stage.move(axis('KeyD', 'KeyA'), axis('KeyE', 'KeyQ'), axis('KeyW', 'KeyS'), dt, fast);
+  else stage.follow(!overview && target && target.live ? target.mesh.position : overview ? stage.home : race.track.pen.p, dt);
   if (++frame % 30) return;
   // Twice a second or so: the line under the buttons, and each team's count.
   let text = 'Overview';
-  if (!overview) {
+  if (free) text = 'Free camera · Esc to follow the race again';
+  else if (!overview) {
     if (!race.manual && race.gateClosed && race.queue.length) text = 'Marbles returning to the pen';
     else if (!race.manual && race.gateClosed && race.penned === race.liveCount) text = 'Gate opens in a moment';
     else if (!race.manual) text = 'Following the leader';

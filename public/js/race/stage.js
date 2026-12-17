@@ -138,6 +138,14 @@ export function createStage(canvas) {
     // Camera: zoom out to the whole track or in to following distance, jump to a point, or glide towards one.
     zoom(overview) { camera.radius = overview ? homeRadius() : FOLLOW_DIST; },
     jumpTo(point) { camera.target.copyFrom(point); },
-    follow(point, dt) { camera.target.addInPlace(point.subtract(camera.target).scale(1 - Math.pow(0.02, dt))); }
+    follow(point, dt) { camera.target.addInPlace(point.subtract(camera.target).scale(1 - Math.pow(0.02, dt))); },
+    // Free camera: slide the point the camera looks at. `right`, `up` and `forward` are -1, 0 or 1, relative to
+    // where the camera faces; the further out the camera is zoomed, the faster it moves.
+    move(right, up, forward, dt, fast) {
+      const fx = -Math.cos(camera.alpha), fz = -Math.sin(camera.alpha);        // facing direction, flat on the ground
+      const d = Math.max(8, camera.radius * 0.9) * (fast ? 2.5 : 1) * dt;
+      camera.target.addInPlaceFromFloats((fx * forward + fz * right) * d, up * d, (fz * forward - fx * right) * d);
+      camera.target.y = Math.max(0, Math.min(camera.target.y, 150));
+    }
   };
 }

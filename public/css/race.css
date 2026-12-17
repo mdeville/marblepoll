@@ -54,3 +54,6 @@ input { width: 6.5em; font-variant-numeric: tabular-nums; }
 #winner .dot { flex: none; margin: 0; border-color: rgba(255, 255, 255, 0.5); }
 @media (max-width: 760px) { #winner { top: auto; bottom: 16px; } }
 #error { display: none; position: absolute; inset: 0; place-items: center; padding: 24px; text-align: center; }
+/* Keyboard hint: only where there is likely a keyboard. */
+.keys { display: none; }
+@media (hover: hover) and (pointer: fine) { .keys { display: inline; } }

@@ -13,6 +13,10 @@ Polls decided by a marble race.
 The race is simulated in the organiser's browser, and that run is the one recorded. Voters see the result, and can
 watch a replay afterwards; a replay runs the physics again, so its marbles may fall differently.
 
+On the race page the camera follows the leading marble. Previous / Next pick another marble and Overview shows the
+whole track; drag to orbit and scroll to zoom. With a keyboard, W A S D move the camera freely (Q / E lower and
+raise it, Shift goes faster) and Escape returns to following the race.
+
 ## Run it
 
 Node 26 or later, no dependencies to install.
