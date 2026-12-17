@@ -1,0 +1,80 @@
+import { V3, Q, UP } from '../lib.js';
+import { W, WALL_T, WALL_H, FLOOR_T, EXT } from '../constants.js';
+
+// Builder: lays parts relative to an entry frame. Local axes: x = right, y = up, z = forward.
+// Parts are plain data: { k: 'box' | 'ball' | 'cyl' | 'zone' | 'gate' | 'bumper' | 'mover', pos, … } in world space.
+export class Builder {
+  constructor(frame, parent) {
+    const s = Math.sin(frame.yaw), c = Math.cos(frame.yaw);
+    this.yaw = frame.yaw; this.p0 = frame.p;
+    this.fwd = new V3(s, 0, c); this.right = new V3(c, 0, -s);
+    this.qy = Q.RotationYawPitchRoll(frame.yaw, 0, 0);
+    this.parts = parent ? parent.parts : []; this.supports = parent ? parent.supports : [];
+  }
+  P(x, y, z) {
+    return new V3(this.p0.x + this.right.x * x + this.fwd.x * z, this.p0.y + y, this.p0.z + this.right.z * x + this.fwd.z * z);
+  }
+  exit(x, y, z, dyaw) { return { p: this.P(x, y, z), yaw: this.yaw + (dyaw || 0) }; }
+  box(size, pos, q, g, solid) { this.parts.push({ k: 'box', size, pos, q: q.clone(), g, solid: solid !== false }); }
+  ball(r, pos) { this.parts.push({ k: 'ball', r, pos }); }
+  cyl(d, h, pos, q, g) { this.parts.push({ k: 'cyl', d, h, pos, q: q.clone(), g }); }
+  basis(a, b) {
+    const d = b.subtract(a), len = d.length(), fwd = d.scale(1 / len);
+    const right = V3.Cross(UP, fwd).normalize(), up = V3.Cross(fwd, right);
+    return { fwd, right, up, len, q: Q.RotationQuaternionFromAxis(right, up, fwd), mid: a.add(b).scale(0.5) };
+  }
+  // Floor only, top surface through a and b.
+  slab(a, b, width, g, ext) {
+    const m = this.basis(a, b);
+    this.box(new V3(width, FLOOR_T, m.len + (ext || EXT)), m.mid.subtract(m.up.scale(FLOOR_T / 2)), m.q, g || 'floor');
+    return m;
+  }
+  // Upright wall standing on the line p1 -> p2.
+  wall(p1, p2, upHint, h, g, ext) {
+    const d = p2.subtract(p1), len = d.length(), f = d.scale(1 / len);
+    const r = V3.Cross(upHint, f).normalize(), u = V3.Cross(f, r);
+    this.box(new V3(WALL_T, h, len + (ext === undefined ? EXT : ext)), p1.add(p2).scale(0.5).add(u.scale(h / 2 - 0.01)), Q.RotationQuaternionFromAxis(r, u, f), g || 'wall');
+  }
+  // Floor plus two side walls; width goes from w0 at a to w1 at b.
+  board(a, b, w0, w1, h) {
+    const m = this.slab(a, b, Math.max(w0, w1) + 2 * WALL_T);
+    for (const s of [-1, 1])
+      this.wall(a.add(m.right.scale(s * (w0 + WALL_T) / 2)), b.add(m.right.scale(s * (w1 + WALL_T) / 2)), m.up, h || WALL_H, 'wall', w0 === w1 ? EXT : 0.02);   // angled walls must not poke past their ends
+    this.supports.push(m.mid.subtract(m.up.scale(FLOOR_T)));
+    return m;
+  }
+  // Standard lane along a polyline. Walls follow the offset polyline (mitred at each vertex) so bends leave no
+  // notches; rStart / rEnd give the true cross direction at the two ends of an arc.
+  run(pts, h, rStart, rEnd, step) {
+    const n = pts.length - 1, ms = [], off = [], k = (W + WALL_T) / 2;
+    for (let i = 0; i < n; i++) ms.push(this.basis(pts[i], pts[i + 1]));
+    for (let i = 0; i <= n; i++)
+      off.push(i === 0 ? (rStart || ms[0].right) : i === n ? (rEnd || ms[n - 1].right) : ms[i - 1].right.add(ms[i].right).normalize());
+    let acc = 9;
+    for (let i = 0; i < n; i++) {
+      const m = ms[i], c = Math.min(V3.Dot(m.right, off[i]), V3.Dot(m.right, off[i + 1]), 1);
+      this.slab(pts[i], step ? pts[i + 1].add(new V3(0, step, 0)) : pts[i + 1], W + 2 * WALL_T, 'floor', EXT + (W + 2 * WALL_T) * Math.sqrt(1 - c * c) / c);
+      for (const s of [-1, 1]) this.wall(pts[i].add(off[i].scale(s * k)), pts[i + 1].add(off[i + 1].scale(s * k)), m.up, h || WALL_H);
+      acc += m.len;
+      if (acc > 4) { acc = 0; this.supports.push(m.mid.subtract(m.up.scale(FLOOR_T))); }
+    }
+  }
+  // Speed pad on the floor from a to b: marbles inside are pushed towards `vmax` along the lane (boost or brake).
+  pad(a, b, accel, vmax) {
+    const m = this.basis(a, b), g = accel > 0 ? 'boost' : 'brake';
+    for (let d = 0.7; d < m.len - 0.3; d += 1.3) for (const s of [-1, 1])
+      this.box(new V3(1.3, 0.04, 0.22), a.add(m.fwd.scale(d)).add(m.right.scale(s * 0.5)).add(m.up.scale(0.02)), m.q.multiply(Q.RotationAxis(UP, s * 0.6)), g, false);
+    this.parts.push({ k: 'zone', pos: m.mid.add(m.up.scale(0.6)), r: 0.5, right: m.right, up: m.up, dir: m.fwd, hx: W / 2 + 0.2, hy: 0.9, hz: m.len / 2, accel, vmax });
+  }
+  // Spreader, wide tilted board, collector. Returns the wide board's basis and a point helper.
+  wide(Wb, Lb, slope, zIn, Lc, h) {
+    const y1 = -0.12 * zIn, A = this.P(0, y1, zIn), B = this.P(0, y1 - slope * Lb, zIn + Lb);
+    this.board(this.P(0, 0, 0), A, W, Wb, h);
+    const m = this.board(A, B, Wb, Wb, h);
+    const y2 = y1 - slope * Lb - 0.22 * Lc - 0.05;
+    const zE = zIn + Lb + Lc;
+    this.board(B, this.P(0, y2, zE), Wb, W, h);
+    this.run([this.P(0, y2, zE), this.P(0, y2 - 0.15, zE + 1.2)]);   // straight outlet, so the next module's walls leave no pocket
+    return { m, pt: (x, z, up) => A.add(m.right.scale(x)).add(m.fwd.scale(z)).add(m.up.scale(up)), exit: this.exit(0, y2 - 0.15, zE + 1.2) };
+  }
+}

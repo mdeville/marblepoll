@@ -6,3 +6,4 @@ flake.lock
 README.md
 .envrc
 .direnv
+test

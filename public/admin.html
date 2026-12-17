@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/css/app.css">
 </head>
 <body>
 <main>
@@ -41,64 +41,6 @@
     </section>
   </div>
 </main>
-<script src="/common.js"></script>
-<script>
-const key = new URLSearchParams(location.search).get('key') || '';
-let timer = 0;
-
-function render(poll) {
-  document.title = poll.question + ' · Organiser';
-  $('question').textContent = poll.question;
-  if (!poll.isAdmin) {
-    $('fatal').textContent = 'This is not the organiser link for this poll.';
-    clearInterval(timer);
-    return;
-  }
-  $('content').hidden = false;
-  $('link').value = location.origin + '/p/' + poll.id;
-  $('voters').textContent = votersText(poll.voters);
-  const open = poll.status === 'open';
-  $('share').hidden = !open;
-  $('openActions').hidden = !open;
-  $('raceActions').hidden = open;
-  $('race').href = '/p/' + poll.id + '/race?key=' + encodeURIComponent(key);
-  if (open) {
-    renderBars($('bars'), poll, i => poll.counts[i], i => plural(poll.counts[i], 'vote'));
-    $('help').textContent = 'Ending the poll stops the voting for good and shares ' + poll.totalMarbles + ' marbles between the options in proportion to their votes.';
-    return;
-  }
-  $('countTitle').textContent = 'Teams';
-  renderBars($('bars'), poll, i => poll.teams[i].marbles, teamText(poll));
-  if (poll.status === 'finished') {
-    showWinner($('winner'), poll);
-    $('race').textContent = 'Watch a replay';
-    $('race').classList.remove('primary');
-    $('help').textContent = 'The result is recorded and shown to the voters. A replay runs the physics again, so its marbles may fall differently.';
-    clearInterval(timer);
-  } else {
-    $('help').textContent = 'The race runs in your browser: share your screen if people want to watch. The first marble to reach the bins wins for its team, and the result is then shown on the voting page.';
-  }
-}
-
-async function refresh() {
-  try { render(await api('/' + pollId + '?key=' + encodeURIComponent(key))); }
-  catch (err) { if ($('content').hidden) { $('question').textContent = 'Marble poll'; $('fatal').textContent = err.message; } }
-}
-
-$('copy').onclick = async () => {
-  try { await navigator.clipboard.writeText($('link').value); } catch (e) { $('link').select(); document.execCommand('copy'); }
-  $('copy').textContent = 'Copied';
-  setTimeout(() => { $('copy').textContent = 'Copy'; }, 1500);
-};
-$('close').onclick = async () => {
-  if (!confirm('End the poll? Nobody will be able to vote after this.')) return;
-  $('error').textContent = '';
-  try { render(await api('/' + pollId + '/close', { key })); }
-  catch (err) { $('error').textContent = err.message; }
-};
-
-refresh();
-timer = setInterval(refresh, 3000);
-</script>
+<script type="module" src="/js/pages/admin.js"></script>
 </body>
 </html>
