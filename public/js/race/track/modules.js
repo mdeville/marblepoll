@@ -2,7 +2,11 @@
 // builder's entry frame and returns the exit frame { p, yaw } where the next module starts (null for the finish).
 import { V3, Q, UP, TAU } from '../lib.js';
 import { R, W, WALL_T, WALL_H, FLOOR_T, PEN_W, PEN_L, PEN_SLOPE, PEN_H, FIN_LEN, PITCH } from '../constants.js';
-import { Builder } from './builder.js';
+import { Builder, rectSides } from './builder.js';
+
+// How the funnel's bowl curves from rim to hole: 1 is a straight cone, less than 1 is flatter at the rim and
+// steeper towards the hole.
+const FUNNEL_BEND = 0.65;
 
 // On a bend each flat floor piece would stand proud of the previous one along the outside wall and stop slow
 // marbles. Ending every piece this much above the next one's start makes that joint flush (and a small step down inside).
@@ -45,19 +49,30 @@ export const MODULES = {
     }
     return { p: pts[n].clone(), yaw: b.yaw + side * ang };
   },
-  // Marbles enter on the rim, orbit down a faceted cone, drop through the centre hole into a bucket.
+  // Marbles enter on the rim, orbit down a round bowl, drop through the centre hole into a bucket.
   funnel(b, rng) {
-    const side = rng.sign(), Rr = rng.range(7, 8.5), rh = 1.3, tanT = rng.range(0.36, 0.48), N = 32;
+    const side = rng.sign(), Rr = rng.range(7, 8.5), rh = 1.3, tanT = rng.range(0.36, 0.48), N = 64, K = 10;
     const a = Rr - W / 2 - 0.15, cz = Math.sqrt(Rr * Rr - a * a), cx = side * a, Ro = Rr + 0.15;
-    const y0 = -0.35 - (Rr - rh) * tanT, yc = r => y0 + (r - rh) * tanT, chord = 2 * Ro * Math.tan(Math.PI / N);
-    for (let k = 0; k < N; k++) {
-      const phi = TAU * k / N, sx = Math.sin(phi), sz = Math.cos(phi);
-      b.slab(b.P(cx + sx * rh, yc(rh), cz + sz * rh), b.P(cx + sx * Ro, yc(Ro), cz + sz * Ro), chord + 0.06, 'funnel');
-      const lx = cx + sx * (Ro + WALL_T / 2), lz = cz + sz * (Ro + WALL_T / 2);
-      if (!(Math.abs(lx) < W / 2 + WALL_T + 0.3 && lz < cz))   // leave the rim open where the lane comes in
-        b.box(new V3(chord + 0.1, 1.2, WALL_T), b.P(lx, yc(Ro) + 0.55, lz), Q.RotationYawPitchRoll(b.yaw + phi, 0, 0), 'wall');
-      if (k % 8 === 4) b.supports.push(b.P(cx + sx * Rr, yc(Rr) - 0.25, cz + sz * Rr));
+    const y0 = -0.35 - (Rr - rh) * tanT;
+    // The bowl's height at radius r: from the hole's edge up to the rim, where the lane comes in 0.35 above it.
+    const rIn = rh - 0.15, rOut = Ro + WALL_T, yIn = y0 - 0.15 * tanT;
+    const yc = r => yIn + (-0.35 - yIn) * Math.pow((r - rIn) / (Rr - rIn), FUNNEL_BEND);
+    // Stations round the bowl, turning clockwise seen from above (the direction Builder.sweep wants).
+    const centre = b.P(cx, 0, cz), ring = i => {
+      const phi = -TAU * i / N;
+      return { p: centre, x: b.right.scale(Math.sin(phi)).add(b.fwd.scale(Math.cos(phi))), y: UP, lx: cx + Math.sin(phi) * (Ro + WALL_T / 2), lz: cz + Math.cos(phi) * (Ro + WALL_T / 2) };
+    };
+    const rings = Array.from({ length: N + 1 }, (_, i) => ring(i));
+    const top = Array.from({ length: K + 1 }, (_, j) => { const r = rIn + (rOut - rIn) * j / K; return [r, yc(r)]; });
+    b.sweep(rings, [top, [[rOut, yc(rOut)], [rOut, yc(rOut) - FLOOR_T]], top.map(([r, y]) => [r, y - FLOOR_T]).reverse(), [[rIn, yIn - FLOOR_T], [rIn, yIn]]], 'funnel', { solid: [0, 3] });
+    // Rim wall, left open where the lane comes in.
+    const open = r => Math.abs(r.lx) < W / 2 + WALL_T + 0.3 && r.lz < cz;
+    for (let i = 0, from = -1; i <= N; i++) {
+      const closed = i < N && !open(rings[i]) && !open(rings[i + 1]);
+      if (closed && from < 0) from = i;
+      if (!closed && from >= 0) { b.sweep(rings.slice(from, i + 1), rectSides(Ro, yc(Ro) - 0.05, rOut, yc(Ro) + 1.15), 'wall', { caps: true }); from = -1; }
     }
+    for (let k = 0; k < 4; k++) { const phi = TAU * (k + 0.5) / 4; b.supports.push(b.P(cx + Math.sin(phi) * Rr, yc(Rr) - 0.25, cz + Math.cos(phi) * Rr)); }
     // Entry apron and the wall that closes the outside of the entry.
     b.slab(b.P(-side * (W / 2 + 0.45), 0.06, cz / 2 - 0.05), b.P(-side * 0.1, -0.2, cz / 2 - 0.05), cz + 0.2);   // tilted towards the cone
     b.wall(b.P(-side * (W + WALL_T) / 2, -0.1, 0), b.P(cx - side * (Ro + WALL_T / 2), -0.1, cz), UP, 1.2);
@@ -206,18 +221,28 @@ export const MODULES = {
     const side = rng.sign(), rho = 3, L = 9, y0 = -0.6, shift = side * (W + 2 * WALL_T + 0.25), n = 28;
     b.run([b.P(0, 0, 0), b.P(0, y0, L)]);
     b.pad(b.P(0, -0.03, 0.5), b.P(0, y0 + 0.02, L + 0.3), 45, 19);
-    const pt = t => b.P(shift * (t - Math.sin(t)) / TAU, y0 + rho * (1 - Math.cos(t)), L + rho * Math.sin(t));
-    for (let i = 0; i < n; i++) {
-      const t0 = TAU * i / n, t1 = TAU * (i + 1) / n, tm = (t0 + t1) / 2, A = pt(t0), B = pt(t1);
-      const N = UP.scale(Math.cos(tm)).subtract(b.fwd.scale(Math.sin(tm))), t = B.subtract(A), len = t.length();
-      t.scaleInPlace(1 / len);
-      const r = V3.Cross(N, t).normalize(), nn = V3.Cross(t, r), q = Q.RotationQuaternionFromAxis(r, nn, t), mid = A.add(B).scale(0.5);
-      b.box(new V3(W + 2 * WALL_T, FLOOR_T, len + 0.25), mid.subtract(nn.scale(FLOOR_T / 2)), q, 'loop');
-      for (const s of [-1, 1]) b.box(new V3(WALL_T, 0.9, len + 0.25), mid.add(r.scale(s * (W + WALL_T) / 2)).add(nn.scale(0.44)), q, 'wall');
-      // The boost carries on up the first part of the loop, so a marble that slid back gets round from a standstill.
-      if (i < 5) b.parts.push({ k: 'zone', pos: mid.add(nn.scale(0.5)), r: 0.5, right: r, up: nn, dir: t, hx: W / 2 + 0.2, hy: 0.7, hz: len / 2 + 0.05, accel: 45, vmax: 19 });
+    // The loop is a circle in the vertical plane that drifts sideways by one lane. A station at angle t round it:
+    const station = t => {
+      const along = b.right.scale(shift * (1 - Math.cos(t)) / TAU).add(UP.scale(rho * Math.sin(t))).add(b.fwd.scale(rho * Math.cos(t))).normalize();
+      const x = V3.Cross(UP.scale(Math.cos(t)).subtract(b.fwd.scale(Math.sin(t))), along).normalize();
+      return { p: b.P(shift * (t - Math.sin(t)) / TAU, y0 + rho * (1 - Math.cos(t)), L + rho * Math.sin(t)), x, y: V3.Cross(along, x), along };
+    };
+    const rings = Array.from({ length: 73 }, (_, i) => station(TAU * i / 72)), hw = W / 2;
+    // Half a unit of flat lead-in and lead-out. The lead-in starts buried under the lane before it and the lane
+    // after starts just below the lead-out, so a marble never meets an edge standing proud: at loop speed even a
+    // few millimetres of lip throws it over the walls.
+    const first = rings[0], last = rings[72];
+    rings.unshift({ ...first, p: first.p.subtract(b.fwd.scale(0.5)) });
+    rings.push({ ...last, p: last.p.add(b.fwd.scale(0.5)) });
+    b.sweep(rings, rectSides(-hw - WALL_T, -FLOOR_T, hw + WALL_T, 0), 'loop', { solid: [0] });
+    b.sweep(rings, rectSides(-hw - WALL_T, -0.01, -hw, 0.89), 'wall', { solid: [0, 1] });
+    b.sweep(rings, rectSides(hw, -0.01, hw + WALL_T, 0.89), 'wall', { solid: [0, 3] });
+    // The boost carries on up the first part of the loop, so a marble that slid back gets round from a standstill.
+    for (let i = 0; i < 5; i++) {
+      const s = station(TAU * (i + 0.5) / n);
+      b.parts.push({ k: 'zone', pos: s.p.add(s.y.scale(0.5)), r: 0.5, right: s.x, up: s.y, dir: s.along, hx: W / 2 + 0.2, hy: 0.7, hz: rho * Math.sin(Math.PI / n) + 0.05, accel: 45, vmax: 19 });
     }
-    b.run([b.P(shift, y0, L), b.P(shift, y0 - 0.5, L + 7)]);
+    b.run([b.P(shift, y0 - 0.03, L), b.P(shift, y0 - 0.5, L + 7)]);
     b.pad(b.P(shift, y0 - 0.1, L + 1), b.P(shift, y0 - 0.45, L + 6.5), -40, 7);
     return b.exit(shift, y0 - 0.5, L + 7);
   },

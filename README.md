@@ -69,7 +69,8 @@ public/
       main.js       wires the poll, the race, the stage and the buttons together
       race.js       the race itself: pen, gate, checkpoints, leader, finish
       stage.js      everything BabylonJS draws: lights, camera, track and marble meshes
-      physics.js    the cannon.js world for a track
+      physics.js    the cannon.js world for a track, and our own marble-against-mesh collisions
+      triangle.js   closest point on a triangle, for those collisions
       generate.js   finds a track that works: assembles candidates and test-runs them
       constants.js  dimensions of the track and marbles
       lib.js        the BabylonJS and cannon.js globals, and maths shorthands
@@ -81,6 +82,11 @@ test/            `npm test`
 
 To add a track piece, write its function in `public/js/race/track/modules.js`, give it a name in `LABEL`, and add
 it to a feature list in `assemble.js`.
+
+Track pieces are built from boxes (`box`, and the helpers on top of it: `slab`, `wall`, `board`, `run`), which is
+what cannon.js collides marbles with best. The loop and the funnel are truly curved: `Builder.sweep` draws an
+outline along a path into a triangle mesh. Marbles collide with meshes through our own test in `physics.js`, not
+cannon.js's `Trimesh`; the comment there says why.
 
 ## Tests
 

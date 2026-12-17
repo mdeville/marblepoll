@@ -1,8 +1,94 @@
 // Physics: turns a track into a cannon.js world, and knows where the pen and the bins are.
 import { CANNON, TAU } from './lib.js';
 import { R, W, PEN_W, PEN_L, PEN_SLOPE, FIN_LEN, STEP } from './constants.js';
+import { closestOnTriangle } from './triangle.js';
 
 const MARBLE_MAT = new CANNON.Material('marble');
+
+/* ---------- marbles against triangle meshes ----------
+   cannon.js has a mesh shape (Trimesh), but it cannot be used here:
+     - its sphere test reports a contact for every edge and corner of every triangle near the marble, including
+       the ones inside a smooth surface. Those contacts push at an angle: a marble that hits a wall hard is kicked
+       along it, off the floor;
+     - constructing even one Trimesh makes every later physics step about three times slower in Chrome, on tracks
+       with no mesh too (measured; its constructor spoils the optimisation of cannon's vector code).
+   So a mesh is a shape of our own, with our own test against a marble, registered with cannon.js under a new
+   shape type:
+     - the triangles near the marble come from a grid of one-unit cells, built once per mesh;
+     - a marble touching the inside of a triangle gets that contact, square to the surface, and nothing else;
+     - only when it touches no triangle's inside does the nearest edge or corner count: that is a real rim.
+   Mesh shapes are never rotated, which keeps the arithmetic short. */
+const MESH = 512;                        // a shape type cannon.js does not use (its own stop at 256)
+const cellOf = (x, y, z) => (Math.floor(x) + 512) * 1048576 + (Math.floor(y) + 512) * 1024 + Math.floor(z) + 512;
+
+class MeshShape extends CANNON.Shape {
+  // `verts`: flat x, y, z coordinates; `idx`: three vertex numbers per triangle.
+  constructor(verts, idx) {
+    super();
+    this.type = MESH;
+    this.vertices = verts; this.indices = idx;
+    this.cells = new Map();              // grid cell -> the triangles (as offsets into idx) that reach into it
+    this.seen = new Int32Array(idx.length / 3);      // the query each triangle was last looked at in
+    this.query = 0;
+    this.min = [Infinity, Infinity, Infinity]; this.max = [-Infinity, -Infinity, -Infinity];
+    let far = 0;
+    for (let i = 0; i < verts.length; i += 3) {
+      far = Math.max(far, Math.hypot(verts[i], verts[i + 1], verts[i + 2]));
+      for (let k = 0; k < 3; k++) { this.min[k] = Math.min(this.min[k], verts[i + k]); this.max[k] = Math.max(this.max[k], verts[i + k]); }
+    }
+    this.boundingSphereRadius = far;
+    for (let t = 0; t < idx.length; t += 3) {
+      const a = 3 * idx[t], b = 3 * idx[t + 1], c = 3 * idx[t + 2];
+      const lo = k => Math.floor(Math.min(verts[a + k], verts[b + k], verts[c + k])), hi = k => Math.floor(Math.max(verts[a + k], verts[b + k], verts[c + k]));
+      for (let x = lo(0); x <= hi(0); x++) for (let y = lo(1); y <= hi(1); y++) for (let z = lo(2); z <= hi(2); z++) {
+        const key = cellOf(x, y, z);
+        if (!this.cells.has(key)) this.cells.set(key, []);
+        this.cells.get(key).push(t);
+      }
+    }
+  }
+  // What cannon.js asks of every shape.
+  updateBoundingSphereRadius() {}
+  volume() { return 0; }
+  calculateLocalInertia(mass, target) { return target; }
+  calculateWorldAABB(pos, quat, min, max) {
+    min.set(pos.x + this.min[0], pos.y + this.min[1], pos.z + this.min[2]);
+    max.set(pos.x + this.max[0], pos.y + this.max[1], pos.z + this.max[2]);
+  }
+}
+
+const near = [0, 0, 0], rim = [0, 0, 0];
+// Called by cannon.js for every marble close to a mesh; its arguments are the ones cannon.js gives its own tests.
+function sphereAgainstMesh(sphere, mesh, spherePos, meshPos, sphereQuat, meshQuat, sphereBody, meshBody, rsi, rsj, justTest) {
+  const v = mesh.vertices, idx = mesh.indices, r = sphere.radius, r2 = r * r;
+  const px = spherePos.x - meshPos.x, py = spherePos.y - meshPos.y, pz = spherePos.z - meshPos.z, query = ++mesh.query;
+  const touch = (x, y, z, d) => {
+    const c = this.createContactEquation(sphereBody, meshBody, sphere, mesh, rsi, rsj);
+    c.ni.set((x - px) / d, (y - py) / d, (z - pz) / d);           // from the marble's centre to the surface
+    c.ri.set(c.ni.x * r, c.ni.y * r, c.ni.z * r);
+    c.rj.set(x + meshPos.x - meshBody.position.x, y + meshPos.y - meshBody.position.y, z + meshPos.z - meshBody.position.z);
+    this.result.push(c);
+    this.createFrictionEquationsFromContact(c, this.frictionResult);
+  };
+  let inside = false, rimD2 = r2;
+  for (let x = Math.floor(px - r); x <= Math.floor(px + r); x++) for (let y = Math.floor(py - r); y <= Math.floor(py + r); y++) for (let z = Math.floor(pz - r); z <= Math.floor(pz + r); z++) {
+    const tris = mesh.cells.get(cellOf(x, y, z));
+    if (!tris) continue;
+    for (const t of tris) {
+      if (mesh.seen[t / 3] === query) continue;
+      mesh.seen[t / 3] = query;
+      const face = closestOnTriangle(v, 3 * idx[t], 3 * idx[t + 1], 3 * idx[t + 2], px, py, pz, near);
+      const d2 = (near[0] - px) ** 2 + (near[1] - py) ** 2 + (near[2] - pz) ** 2;
+      if (d2 >= r2 || d2 < 1e-12) continue;
+      if (justTest) return true;
+      if (face) { inside = true; touch(near[0], near[1], near[2], Math.sqrt(d2)); }
+      else if (d2 < rimD2) { rimD2 = d2; rim[0] = near[0]; rim[1] = near[1]; rim[2] = near[2]; }
+    }
+  }
+  if (!inside && rimD2 < r2) touch(rim[0], rim[1], rim[2], Math.sqrt(rimD2));
+  return false;
+}
+CANNON.Narrowphase.prototype[CANNON.Shape.types.SPHERE | MESH] = sphereAgainstMesh;
 
 // One static body per module, one per bumper, one for the gate. Returns { world, gate }.
 export function buildPhysics(track) {
@@ -27,6 +113,7 @@ export function buildPhysics(track) {
       const boxShape = () => new CANNON.Box(new CANNON.Vec3(p.size.x / 2, p.size.y / 2, p.size.z / 2));
       if (p.k === 'box' && p.solid) body.addShape(boxShape(), at, new CANNON.Quaternion(p.q.x, p.q.y, p.q.z, p.q.w));
       else if (p.k === 'ball') body.addShape(new CANNON.Sphere(p.r), at);
+      else if (p.k === 'mesh') body.addShape(new MeshShape(p.verts, p.solid || p.idx), at);
       else if (p.k === 'gate') {                       // kept out of the world until the caller adds it
         gate = new CANNON.Body({ mass: 0 });
         gate.addShape(boxShape()); gate.position.copy(at); gate.quaternion.set(p.q.x, p.q.y, p.q.z, p.q.w);
