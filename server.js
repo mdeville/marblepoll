@@ -39,7 +39,7 @@ function savePoll(poll) {
 }
 function newId() {
   const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
-  for (;;) {
+  for (; ;) {
     let id = '';
     for (const b of crypto.randomBytes(8)) id += alphabet[b % alphabet.length];
     if (!fs.existsSync(pollFile(id))) return id;
@@ -230,5 +230,5 @@ const server = http.createServer((req, res) => {
     });
 });
 
-server.listen(PORT, () => console.log('Marble poll listening on port ' + PORT + ', data in ' + DATA_DIR));
+server.listen(PORT, () => console.log('Marble poll listening on 0.0.0.0:' + PORT + ', data in ' + DATA_DIR));
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => server.close(() => process.exit(0)));
