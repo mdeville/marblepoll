@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Organiser · Marble poll</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<main>
+  <a class="brand" href="/">Marble poll · organiser</a>
+  <h1 id="question">Loading…</h1>
+  <p class="error" id="fatal" role="alert"></p>
+
+  <div id="content" hidden>
+    <section class="panel" id="share">
+      <h2>Share this link to collect votes</h2>
+      <div class="row">
+        <input type="text" id="link" readonly aria-label="Voting link">
+        <button type="button" id="copy">Copy</button>
+      </div>
+      <p class="soft">Keep this page's own address to yourself: it is the only way back to the organiser controls.</p>
+    </section>
+
+    <section class="panel winner" id="winner" hidden></section>
+
+    <section class="panel">
+      <h2 id="countTitle">Votes so far</h2>
+      <p class="soft" id="voters"></p>
+      <ul class="plain" id="bars"></ul>
+      <p class="error" id="error" role="alert"></p>
+      <div id="openActions">
+        <button type="button" class="primary" id="close">End the poll and build the teams</button>
+      </div>
+      <div id="raceActions" hidden>
+        <a class="button primary" id="race">Start the race</a>
+      </div>
+      <p class="soft" id="help"></p>
+    </section>
+  </div>
+</main>
+<script src="/common.js"></script>
+<script>
+const key = new URLSearchParams(location.search).get('key') || '';
+let timer = 0;
+
+function render(poll) {
+  document.title = poll.question + ' · Organiser';
+  $('question').textContent = poll.question;
+  if (!poll.isAdmin) {
+    $('fatal').textContent = 'This is not the organiser link for this poll.';
+    clearInterval(timer);
+    return;
+  }
+  $('content').hidden = false;
+  $('link').value = location.origin + '/p/' + poll.id;
+  $('voters').textContent = votersText(poll.voters);
+  const open = poll.status === 'open';
+  $('share').hidden = !open;
+  $('openActions').hidden = !open;
+  $('raceActions').hidden = open;
+  $('race').href = '/p/' + poll.id + '/race?key=' + encodeURIComponent(key);
+  if (open) {
+    renderBars($('bars'), poll, i => poll.counts[i], i => plural(poll.counts[i], 'vote'));
+    $('help').textContent = 'Ending the poll stops the voting for good and shares ' + poll.totalMarbles + ' marbles between the options in proportion to their votes.';
+    return;
+  }
+  $('countTitle').textContent = 'Teams';
+  renderBars($('bars'), poll, i => poll.teams[i].marbles, teamText(poll));
+  if (poll.status === 'finished') {
+    showWinner($('winner'), poll);
+    $('race').textContent = 'Watch a replay';
+    $('race').classList.remove('primary');
+    $('help').textContent = 'The result is recorded and shown to the voters. A replay runs the physics again, so its marbles may fall differently.';
+    clearInterval(timer);
+  } else {
+    $('help').textContent = 'The race runs in your browser: share your screen if people want to watch. The first marble to reach the bins wins for its team, and the result is then shown on the voting page.';
+  }
+}
+
+async function refresh() {
+  try { render(await api('/' + pollId + '?key=' + encodeURIComponent(key))); }
+  catch (err) { if ($('content').hidden) { $('question').textContent = 'Marble poll'; $('fatal').textContent = err.message; } }
+}
+
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('link').value); } catch (e) { $('link').select(); document.execCommand('copy'); }
+  $('copy').textContent = 'Copied';
+  setTimeout(() => { $('copy').textContent = 'Copy'; }, 1500);
+};
+$('close').onclick = async () => {
+  if (!confirm('End the poll? Nobody will be able to vote after this.')) return;
+  $('error').textContent = '';
+  try { render(await api('/' + pollId + '/close', { key })); }
+  catch (err) { $('error').textContent = err.message; }
+};
+
+refresh();
+timer = setInterval(refresh, 3000);
+</script>
+</body>
+</html>

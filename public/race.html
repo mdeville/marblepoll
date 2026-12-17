@@ -1,0 +1,980 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Race · Marble poll</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600&display=swap" rel="stylesheet">
+<style>
+/* Layout: full-bleed 3D canvas, one small control card pinned top-left. Single-theme toy-workshop world. */
+:root {
+  --sky: #dfe7ea;
+  --ink: #23303a;
+  --ink-soft: #5b6b76;
+  --card: rgba(250, 248, 243, 0.9);
+  --line: rgba(35, 48, 58, 0.16);
+  --accent: #c8452f;
+  --font-display: "Bricolage Grotesque", "Trebuchet MS", sans-serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--sky); color: var(--ink); font-family: var(--font-body); overflow: hidden; }
+canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+.card {
+  position: absolute; top: 16px; left: 16px; width: 340px; max-width: calc(100% - 32px);
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  backdrop-filter: blur(6px);
+}
+h1 { margin: 0; font: 600 1.35rem/1.1 var(--font-display); letter-spacing: -0.01em; }
+.stats { margin: 0; font-size: 0.85rem; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.stats b { color: var(--ink); }
+.row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+button, input {
+  font: 500 0.85rem var(--font-body); color: var(--ink); background: #fff;
+  border: 1px solid var(--line); border-radius: 8px; padding: 7px 11px;
+}
+button { cursor: pointer; }
+button:hover { border-color: var(--ink-soft); }
+button:disabled { opacity: 0.45; cursor: default; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"], button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+label { font-size: 0.85rem; color: var(--ink-soft); }
+input { width: 6.5em; font-variant-numeric: tabular-nums; }
+.dot { display: inline-block; width: 0.7em; height: 0.7em; border-radius: 50%; margin: 0 0.25em 0 0.5em; border: 1px solid var(--line); }
+.hint { margin: 0; font-size: 0.75rem; color: var(--ink-soft); }
+.hint a { color: inherit; }
+.teams { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; max-height: 30vh; overflow: auto; }
+.teams li { display: flex; align-items: center; gap: 6px; }
+.teams .dot { flex: none; margin: 0; }
+.teams .name { flex: 1; font-weight: 600; overflow-wrap: anywhere; }
+.teams .num { color: var(--ink-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.teams li.out .name { text-decoration: line-through; color: var(--ink-soft); }
+#winner {
+  position: absolute; top: 16px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px);
+  padding: 12px 22px; background: var(--ink); color: #fff; border-radius: 14px; text-align: center;
+}
+#winner[hidden] { display: none; }
+#winner p { margin: 0; font-size: 0.8rem; opacity: 0.75; }
+#winner strong { font: 600 1.7rem/1.15 var(--font-display); display: flex; align-items: center; justify-content: center; gap: 10px; overflow-wrap: anywhere; }
+#winner .dot { flex: none; margin: 0; border-color: rgba(255, 255, 255, 0.5); }
+@media (max-width: 760px) { #winner { top: auto; bottom: 16px; } }
+#error { display: none; position: absolute; inset: 0; place-items: center; padding: 24px; text-align: center; }
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="3D marble run"></canvas>
+<div class="card">
+  <h1 id="question">Marble poll</h1>
+  <p class="stats" id="status">Loading the poll…</p>
+  <ul class="teams" id="teams"></ul>
+  <div class="row">
+    <button id="prev" type="button">Previous</button>
+    <button id="next" type="button">Next</button>
+    <button id="overview" type="button" aria-pressed="false">Overview</button>
+    <button id="pause" type="button" aria-pressed="false">Pause</button>
+  </div>
+  <p class="stats" id="focus"></p>
+  <p class="stats">Round <b id="round">0</b> · <b id="done">0</b> finished</p>
+  <p class="hint" id="recipe"></p>
+  <p class="hint"><a id="back" href="/">Back to the poll</a> · Drag to orbit, scroll or pinch to zoom.</p>
+</div>
+<div id="winner" role="status" hidden><p id="winnerLabel">Winner</p><strong><span class="dot" id="winnerDot"></span><span id="winnerName"></span></strong></div>
+<div id="error">The 3D engine could not start in this browser.</div>
+
+<script src="https://cdn.jsdelivr.net/npm/babylonjs@9.40.0/babylon.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/cannon@0.6.2/build/cannon.min.js"></script>
+<script>
+(function () {
+  if (!window.BABYLON || !window.CANNON) { document.getElementById('error').style.display = 'grid'; return; }
+  const V3 = BABYLON.Vector3, Q = BABYLON.Quaternion, C3 = BABYLON.Color3;
+  const TAU = Math.PI * 2, UP = V3.Up();
+
+  /* ---------- dimensions ---------- */
+  const R = 0.25;           // marble radius
+  const W = 3.0;            // lane inner width (every module starts and ends on it): six marbles abreast
+  const WALL_T = 0.15, WALL_H = 0.6, FLOOR_T = 0.15, EXT = 0.3;
+  const PEN_W = 8, PEN_L = 7, PEN_SLOPE = 0.1, PEN_H = 1.6;         // start pen
+  const FIN_H = 8, FIN_LEN = 9.6, PITCH = 1.6;         // finish peg board
+  const MARBLE_MAT = new CANNON.Material('marble'), STEP = 1 / 150;
+
+  /* ================================================================
+     1. Generator: pure data, no rendering. A track is a list of modules,
+        each a list of parts (boxes, balls, cylinders, bumpers, the gate) in world space.
+     ================================================================ */
+  function makeRng(seed) {
+    let a = seed >>> 0;
+    const f = () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+    f.range = (lo, hi) => lo + (hi - lo) * f();
+    f.int = (lo, hi) => lo + Math.floor(f() * (hi - lo + 1));
+    f.pick = arr => arr[Math.floor(f() * arr.length)];
+    f.sign = () => f() < 0.5 ? -1 : 1;
+    return f;
+  }
+
+  // Builder: lays parts relative to an entry frame. Local axes: x = right, y = up, z = forward.
+  function Builder(frame, parent) {
+    const s = Math.sin(frame.yaw), c = Math.cos(frame.yaw);
+    this.yaw = frame.yaw; this.p0 = frame.p;
+    this.fwd = new V3(s, 0, c); this.right = new V3(c, 0, -s);
+    this.qy = Q.RotationYawPitchRoll(frame.yaw, 0, 0);
+    this.parts = parent ? parent.parts : []; this.supports = parent ? parent.supports : [];
+  }
+  Builder.prototype = {
+    P(x, y, z) {
+      return new V3(this.p0.x + this.right.x * x + this.fwd.x * z, this.p0.y + y, this.p0.z + this.right.z * x + this.fwd.z * z);
+    },
+    exit(x, y, z, dyaw) { return { p: this.P(x, y, z), yaw: this.yaw + (dyaw || 0) }; },
+    box(size, pos, q, g, solid) { this.parts.push({ k: 'box', size, pos, q: q.clone(), g, solid: solid !== false }); },
+    ball(r, pos) { this.parts.push({ k: 'ball', r, pos }); },
+    cyl(d, h, pos, q, g) { this.parts.push({ k: 'cyl', d, h, pos, q: q.clone(), g }); },
+    basis(a, b) {
+      const d = b.subtract(a), len = d.length(), fwd = d.scale(1 / len);
+      const right = V3.Cross(UP, fwd).normalize(), up = V3.Cross(fwd, right);
+      return { fwd, right, up, len, q: Q.RotationQuaternionFromAxis(right, up, fwd), mid: a.add(b).scale(0.5) };
+    },
+    // Floor only, top surface through a and b.
+    slab(a, b, width, g, ext) {
+      const m = this.basis(a, b);
+      this.box(new V3(width, FLOOR_T, m.len + (ext || EXT)), m.mid.subtract(m.up.scale(FLOOR_T / 2)), m.q, g || 'floor');
+      return m;
+    },
+    // Upright wall standing on the line p1 -> p2.
+    wall(p1, p2, upHint, h, g, ext) {
+      const d = p2.subtract(p1), len = d.length(), f = d.scale(1 / len);
+      const r = V3.Cross(upHint, f).normalize(), u = V3.Cross(f, r);
+      this.box(new V3(WALL_T, h, len + (ext === undefined ? EXT : ext)), p1.add(p2).scale(0.5).add(u.scale(h / 2 - 0.01)), Q.RotationQuaternionFromAxis(r, u, f), g || 'wall');
+    },
+    // Floor plus two side walls; width goes from w0 at a to w1 at b.
+    board(a, b, w0, w1, h) {
+      const m = this.slab(a, b, Math.max(w0, w1) + 2 * WALL_T);
+      for (const s of [-1, 1])
+        this.wall(a.add(m.right.scale(s * (w0 + WALL_T) / 2)), b.add(m.right.scale(s * (w1 + WALL_T) / 2)), m.up, h || WALL_H, 'wall', w0 === w1 ? EXT : 0.02);   // angled walls must not poke past their ends
+      this.supports.push(m.mid.subtract(m.up.scale(FLOOR_T)));
+      return m;
+    },
+    // Standard lane along a polyline. Walls follow the offset polyline (mitred at each vertex) so bends leave no
+    // notches; rStart / rEnd give the true cross direction at the two ends of an arc.
+    run(pts, h, rStart, rEnd, step) {
+      const n = pts.length - 1, ms = [], off = [], k = (W + WALL_T) / 2;
+      for (let i = 0; i < n; i++) ms.push(this.basis(pts[i], pts[i + 1]));
+      for (let i = 0; i <= n; i++)
+        off.push(i === 0 ? (rStart || ms[0].right) : i === n ? (rEnd || ms[n - 1].right) : ms[i - 1].right.add(ms[i].right).normalize());
+      let acc = 9;
+      for (let i = 0; i < n; i++) {
+        const m = ms[i], c = Math.min(V3.Dot(m.right, off[i]), V3.Dot(m.right, off[i + 1]), 1);
+        this.slab(pts[i], step ? pts[i + 1].add(new V3(0, step, 0)) : pts[i + 1], W + 2 * WALL_T, 'floor', EXT + (W + 2 * WALL_T) * Math.sqrt(1 - c * c) / c);
+        for (const s of [-1, 1]) this.wall(pts[i].add(off[i].scale(s * k)), pts[i + 1].add(off[i + 1].scale(s * k)), m.up, h || WALL_H);
+        acc += m.len;
+        if (acc > 4) { acc = 0; this.supports.push(m.mid.subtract(m.up.scale(FLOOR_T))); }
+      }
+    },
+    // Speed pad on the floor from a to b: marbles inside are pushed towards `vmax` along the lane (boost or brake).
+    pad(a, b, accel, vmax) {
+      const m = this.basis(a, b), g = accel > 0 ? 'boost' : 'brake';
+      for (let d = 0.7; d < m.len - 0.3; d += 1.3) for (const s of [-1, 1])
+        this.box(new V3(1.3, 0.04, 0.22), a.add(m.fwd.scale(d)).add(m.right.scale(s * 0.5)).add(m.up.scale(0.02)), m.q.multiply(Q.RotationAxis(UP, s * 0.6)), g, false);
+      this.parts.push({ k: 'zone', pos: m.mid.add(m.up.scale(0.6)), r: 0.5, right: m.right, up: m.up, dir: m.fwd, hx: W / 2 + 0.2, hy: 0.9, hz: m.len / 2, accel, vmax });
+    },
+    // Spreader, wide tilted board, collector. Returns the wide board's basis and a point helper.
+    wide(Wb, Lb, slope, zIn, Lc, h) {
+      const y1 = -0.12 * zIn, A = this.P(0, y1, zIn), B = this.P(0, y1 - slope * Lb, zIn + Lb);
+      this.board(this.P(0, 0, 0), A, W, Wb, h);
+      const m = this.board(A, B, Wb, Wb, h);
+      const y2 = y1 - slope * Lb - 0.22 * Lc - 0.05;
+      const zE = zIn + Lb + Lc;
+      this.board(B, this.P(0, y2, zE), Wb, W, h);
+      this.run([this.P(0, y2, zE), this.P(0, y2 - 0.15, zE + 1.2)]);   // straight outlet, so the next module's walls leave no pocket
+      return { m, pt: (x, z, up) => A.add(m.right.scale(x)).add(m.fwd.scale(z)).add(m.up.scale(up)), exit: this.exit(0, y2 - 0.15, zE + 1.2) };
+    }
+  };
+
+  // On a bend each flat floor piece would stand proud of the previous one along the outside wall and stop slow
+  // marbles. Ending every piece this much above the next one's start makes that joint flush (and a small step down inside).
+  const arcStep = da => 2.3 * 0.1 * (W / 2 + WALL_T) * Math.sin(da / 2);
+
+  const MODULES = {
+    // Releaser: a pen that holds every marble behind a gate, then a short lane.
+    start(b) {
+      const B = b.P(0, -PEN_SLOPE * PEN_L, PEN_L), zg = PEN_L + 3.5, C = b.P(0, B.y - b.p0.y - 0.5, zg), yc = C.y - b.p0.y;
+      b.board(b.P(0, 0, 0), B, PEN_W, PEN_W, PEN_H);
+      b.board(B, C, PEN_W, W, PEN_H);
+      b.box(new V3(PEN_W + 2 * WALL_T, PEN_H + FLOOR_T, WALL_T), b.P(0, PEN_H / 2 - FLOOR_T / 2, -0.2), b.qy, 'wall');
+      b.run([C.clone(), b.P(0, yc - 0.35, zg + 3)]);
+      b.parts.push({ k: 'gate', size: new V3(W, 2.2, 0.15), pos: b.P(0, yc + 1.05, zg), q: b.qy.clone() });
+      b.pen = { p: b.p0.clone(), right: b.right, fwd: b.fwd };
+      return b.exit(0, yc - 0.35, zg + 3);
+    },
+    ramp(b, rng) {
+      const L = rng.range(6, 12), s = rng.range(0.1, 0.14);
+      b.run([b.P(0, 0, 0), b.P(0, -s * L, L)]);
+      return b.exit(0, -s * L, L);
+    },
+    curve(b, rng) {
+      const ang = rng.pick([45, 90, 90, 135, 180]) * Math.PI / 180, side = rng.sign(), r = rng.range(3.5, 5.5), n = Math.ceil(ang / 0.262);
+      const pts = [], st = arcStep(ang / n), d = 0.1 * 2 * r * Math.sin(ang / n / 2) + st;
+      for (let i = 0; i <= n; i++) { const a = ang * i / n; pts.push(b.P(side * r * (1 - Math.cos(a)), -d * i, r * Math.sin(a))); }
+      b.run(pts, 1.1, b.right, new V3(Math.cos(b.yaw + side * ang), 0, -Math.sin(b.yaw + side * ang)), st);
+      return { p: pts[n].clone(), yaw: b.yaw + side * ang };
+    },
+    helix(b, rng) {
+      const side = rng.sign(), r = rng.range(4.5, 5.5), turns = rng.pick([1, 1.5, 2]);
+      const n = Math.round(24 * turns), ang = TAU * turns, pts = [], st = arcStep(ang / n), d = Math.max(0.1 * 2 * r * Math.sin(ang / n / 2) + st, 2.3 / 24);
+      for (let i = 0; i <= n; i++) { const a = ang * i / n; pts.push(b.P(side * r * (1 - Math.cos(a)), -d * i, r * Math.sin(a))); }
+      b.run(pts, 1.1, b.right, new V3(Math.cos(b.yaw + side * ang), 0, -Math.sin(b.yaw + side * ang)), st);
+      const drop = d * n, c = b.P(side * r, -drop / 2 - 0.1, 0);
+      b.cyl(0.8, drop + 0.6, c, Q.Identity(), 'post');
+      for (let i = 0; i <= n; i += 4) {
+        const p = pts[i], dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz), len = d - W / 2;
+        b.box(new V3(0.18, 0.18, len), new V3(c.x + dx / d * len / 2, p.y - FLOOR_T - 0.09, c.z + dz / d * len / 2), Q.RotationYawPitchRoll(Math.atan2(dx, dz), 0, 0), 'post', false);
+      }
+      return { p: pts[n].clone(), yaw: b.yaw + side * ang };
+    },
+    // Marbles enter on the rim, orbit down a faceted cone, drop through the centre hole into a bucket.
+    funnel(b, rng) {
+      const side = rng.sign(), Rr = rng.range(7, 8.5), rh = 1.3, tanT = rng.range(0.36, 0.48), N = 32;
+      const a = Rr - W / 2 - 0.15, cz = Math.sqrt(Rr * Rr - a * a), cx = side * a, Ro = Rr + 0.15;
+      const y0 = -0.35 - (Rr - rh) * tanT, yc = r => y0 + (r - rh) * tanT, chord = 2 * Ro * Math.tan(Math.PI / N);
+      for (let k = 0; k < N; k++) {
+        const phi = TAU * k / N, sx = Math.sin(phi), sz = Math.cos(phi);
+        b.slab(b.P(cx + sx * rh, yc(rh), cz + sz * rh), b.P(cx + sx * Ro, yc(Ro), cz + sz * Ro), chord + 0.06, 'funnel');
+        const lx = cx + sx * (Ro + WALL_T / 2), lz = cz + sz * (Ro + WALL_T / 2);
+        if (!(Math.abs(lx) < W / 2 + WALL_T + 0.3 && lz < cz))   // leave the rim open where the lane comes in
+          b.box(new V3(chord + 0.1, 1.2, WALL_T), b.P(lx, yc(Ro) + 0.55, lz), Q.RotationYawPitchRoll(b.yaw + phi, 0, 0), 'wall');
+        if (k % 8 === 4) b.supports.push(b.P(cx + sx * Rr, yc(Rr) - 0.25, cz + sz * Rr));
+      }
+      // Entry apron and the wall that closes the outside of the entry.
+      b.slab(b.P(-side * (W / 2 + 0.45), 0.06, cz / 2 - 0.05), b.P(-side * 0.1, -0.2, cz / 2 - 0.05), cz + 0.2);   // tilted towards the cone
+      b.wall(b.P(-side * (W + WALL_T) / 2, -0.1, 0), b.P(cx - side * (Ro + WALL_T / 2), -0.1, cz), UP, 1.2);
+      // Bucket under the hole, leaving in any of 8 directions.
+      const c = new Builder({ p: b.P(cx, y0 - 2.2, cz), yaw: b.yaw + rng.int(0, 7) * Math.PI / 4 }, b);
+      c.board(c.P(0, 0.15, -1.5), c.P(0, -0.15, 1.7), W, W);
+      c.box(new V3(W + 2 * WALL_T, 2.1, WALL_T), c.P(0, 1.05, -1.58), c.qy, 'wall');
+      for (const s of [-1, 1]) c.box(new V3(WALL_T, 2.0, 3.2), c.P(s * (W + WALL_T) / 2, 1.0, 0.1), c.qy, 'wall');
+      c.box(new V3(W + 2 * WALL_T, 0.7, WALL_T), c.P(0, 1.65, 1.7), c.qy, 'wall');
+      c.run([c.P(0, -0.15, 1.7), c.P(0, -0.42, 3.8)]);
+      return c.exit(0, -0.42, 3.8);
+    },
+    pins(b, rng) {
+      const Wb = rng.pick([9, 11]), Lb = rng.range(9, 12), w = b.wide(Wb, Lb, 0.2, 3.5, Wb * 0.5, 0.7);
+      let row = 0;
+      for (let z = 1.2; z < w.m.len - 0.4; z += 1.4, row++) {
+        for (let x = (row % 2 ? 0.75 : 0); x <= Wb / 2 - 1.0; x += 1.5) {
+          for (const s of x === 0 ? [1] : [-1, 1]) {
+            b.ball(0.2, w.pt(s * x, z, R));
+            b.cyl(0.4, 0.6, w.pt(s * x, z, 0.3), w.m.q, 'peg');
+          }
+        }
+      }
+      return w.exit;
+    },
+    bumpers(b, rng) {
+      const Wb = 11, Lb = rng.range(10, 13), w = b.wide(Wb, Lb, 0.17, 3.5, Wb * 0.5, 0.8), spots = [[rng.range(-0.5, 0.5), 2.2]];
+      const want = rng.int(6, 9);
+      for (let t = 0; t < 80 && spots.length < want; t++) {
+        const x = rng.range(-(Wb / 2 - 2), Wb / 2 - 2), z = rng.range(3.5, w.m.len - 1.6);
+        if (spots.every(s => Math.hypot(s[0] - x, s[1] - z) > 2.6)) spots.push([x, z]);
+      }
+      for (const [x, z] of spots)
+        b.parts.push({ k: 'bumper', r: 0.8, pos: w.pt(x, z, R), vpos: w.pt(x, z, 0.35), up: w.m.up, q: w.m.q.clone(), kick: 15, hit: -1e9 });
+      return w.exit;
+    },
+    // Ramps stacked under each other; marbles drop off each end onto the one below.
+    zigzag(b, rng) {
+      const levels = rng.pick([2, 3]), L = rng.range(7, 10), s = 0.12, D = 1.7, over = 1.9, stop = (z, y, zc) => {
+        b.box(new V3(W + 2 * WALL_T, 2.4, WALL_T), b.P(0, y + 1.1, z), b.qy, 'wall');
+        for (const sd of [-1, 1]) b.box(new V3(WALL_T, D + 0.8, over + 0.6), b.P(sd * (W + WALL_T) / 2, y + (D + 0.8) / 2 - 0.1, zc), b.qy, 'wall');
+      };
+      b.run([b.P(0, 0, 0), b.P(0, -s * L, L)]);
+      const y1 = -s * L - D, y1e = y1 - s * (L + over - 0.4);
+      b.run([b.P(0, y1, L + over), b.P(0, y1e, 0.4)]); stop(L + over + WALL_T, y1, L + over / 2 - 0.3);
+      if (levels === 2) return b.exit(0, y1e, 0.4, Math.PI);
+      const y2 = y1e - D, y2e = y2 - s * (L + over - 0.4);
+      b.run([b.P(0, y2, 0.4 - over), b.P(0, y2e, L)]); stop(0.4 - over - WALL_T, y2, 0.4 - over / 2 + 0.3);
+      return b.exit(0, y2e, L);
+    },
+    stairs(b, rng) {
+      const n = rng.int(4, 7), T = 2.2, D = 0.5;
+      for (let i = 0; i < n; i++) {
+        b.run([b.P(0, -i * D, i * T), b.P(0, -i * D - 0.1, (i + 1) * T)], WALL_H + D);
+        if (i < n - 1) b.box(new V3(W + 2 * WALL_T, 0.42, 0.12), b.P(0, -(i + 1) * D + 0.13, (i + 1) * T - 0.06), b.qy, 'floor');
+      }
+      return b.exit(0, -(n - 1) * D - 0.1, n * T);
+    },
+    // Steep run-up, a lip, then a drop into a wide catching lane.
+    jump(b) {
+      const Wc = W + 1.6;
+      b.run([b.P(0, 0, 0), b.P(0, -1.5, 5), b.P(0, -1.45, 6)]);
+      b.board(b.P(0, -2.7, 5.7), b.P(0, -3.4, 12.5), Wc, Wc, 0.8);
+      b.box(new V3(Wc + 2 * WALL_T, 0.8, WALL_T), b.P(0, -2.3, 5.6), b.qy, 'wall');
+      b.board(b.P(0, -3.4, 12.5), b.P(0, -3.9, 15.5), Wc, W, 0.8);
+      b.run([b.P(0, -3.9, 15.5), b.P(0, -4.05, 16.7)]);
+      return b.exit(0, -4.05, 16.7);
+    },
+    // Two lanes around a central island, rejoining at the end.
+    splitter(b, rng) {
+      const w = b.wide(7, rng.range(5, 9), 0.12, 3, 3.5, WALL_H), z0 = 1, z1 = w.m.len - 0.6;
+      b.box(new V3(1, 0.6, z1 - z0), w.pt(0, (z0 + z1) / 2, 0.29), w.m.q, 'wall');
+      const tip = w.m.q.multiply(Q.RotationAxis(UP, Math.PI / 4));
+      for (const z of [z0, z1]) b.box(new V3(0.707, 0.6, 0.707), w.pt(0, z, 0.29), tip, 'wall');
+      return w.exit;
+    },
+    // Rotating cross on a wide board.
+    spinner(b, rng) {
+      const w = b.wide(7.5, 7.5, 0.14, 3, 3.5, 0.7), speed = rng.sign() * rng.range(3.5, 5.5), boxes = [];
+      for (const a of [0, Math.PI / 2]) boxes.push({ size: new V3(0.3, 0.6, 6.2), off: new V3(0, 0, 0), q: Q.RotationAxis(UP, a) });
+      boxes.push({ cyl: true, d: 1.0, h: 0.75, off: new V3(0, 0.05, 0), q: Q.Identity() });
+      b.parts.push({ k: 'mover', pos: w.pt(0, w.m.len / 2, 0.34), q: w.m.q.clone(), r: 3.2, boxes, motion: { type: 'spin', axis: w.m.up, speed } });
+      return w.exit;
+    },
+    // Blocks sliding from side to side across a wide board.
+    sliders(b, rng) {
+      const Wb = 8, w = b.wide(Wb, 9, 0.16, 3, 3.8, 0.7), amp = Wb / 2 - 1.1 - 0.7, period = rng.range(1.1, 1.7);
+      for (let i = 0; i < 3; i++)
+        b.parts.push({ k: 'mover', pos: w.pt(0, 1.8 + i * 2.7, 0.34), q: w.m.q.clone(), r: 1.2, boxes: [{ size: new V3(2.2, 0.6, 0.8), off: new V3(0, 0, 0), q: Q.Identity() }],
+          motion: { type: 'slide', dir: w.m.right, amp, period, phase: i * 2.1 + rng.range(0, 1) } });
+      return w.exit;
+    },
+    // A bridge with only low walls, swept by pendulum hammers that knock marbles off the side.
+    hammers(b, rng) {
+      const L = 12.5, s = 0.1, A = b.P(0, 0, 0), B = b.P(0, -s * L, L), m = b.slab(A, B, W + 2 * WALL_T);
+      for (const sd of [-1, 1]) b.wall(A.add(m.right.scale(sd * (W + WALL_T) / 2)), B.add(m.right.scale(sd * (W + WALL_T) / 2)), m.up, 0.4);
+      b.supports.push(m.mid.subtract(m.up.scale(FLOOR_T)));
+      for (let i = 0; i < 2; i++) {
+        const z = 3.6 + i * 5, y = -s * z;
+        b.parts.push({ k: 'mover', pos: b.P(0, y + 5.2, z), q: b.qy.clone(), r: 1, boxes: [
+          { size: new V3(1.1, 1, 0.9), off: new V3(0, -4.6, 0), q: Q.Identity() }, { size: new V3(0.16, 4.2, 0.16), off: new V3(0, -2.1, 0), q: Q.Identity() }],
+          motion: { type: 'swing', axis: b.fwd, amp: 0.62, period: rng.range(2.2, 3), phase: rng.range(0, 6) } });
+        b.box(new V3(W + 3.2, 0.2, 0.2), b.P(0, y + 5.2, z), b.qy, 'post', false);
+        for (const sd of [-1, 1]) b.box(new V3(0.2, 5.6, 0.2), b.P(sd * (W / 2 + 1.5), y + 2.5, z), b.qy, 'post', false);
+      }
+      return b.exit(0, -s * L, L);
+    },
+    // Boosted kicker ramp that throws marbles across a gap into a wide landing board. Slow ones drop into the gap.
+    launcher(b) {
+      const Wc = W + 3;
+      b.run([b.P(0, 0, 0), b.P(0, -0.5, 5), b.P(0, 0.6, 7.4)]);
+      b.pad(b.P(0, -0.04, 0.5), b.P(0, -0.46, 4.8), 40, 12);
+      b.pad(b.P(0, -0.42, 5.1), b.P(0, 0.56, 7.3), 40, 12);
+      b.board(b.P(0, -1.2, 10), b.P(0, -2.4, 19.5), Wc, Wc, 1.0);
+      b.board(b.P(0, -2.4, 19.5), b.P(0, -3.1, 23), Wc, W, 1.0);
+      b.run([b.P(0, -3.1, 23), b.P(0, -3.25, 24.2)]);
+      return b.exit(0, -3.25, 24.2);
+    },
+    // Paternoster lift: tilted shelves rise through a glass shaft, scoop marbles off the sump floor and tip them out at the top.
+    elevator(b, rng) {
+      const D = 3, tilt = 0.75, n = rng.int(4, 6), gap = 2.4, span = gap * n, lo = -1.3, speed = 1.2;
+      const Yex = lo + span - 2.25, top = Yex + 3.2, bot = lo - 0.3, hw = (W + WALL_T) / 2, wd = W + 2 * WALL_T;
+      b.slab(b.P(0, -0.1, 0), b.P(0, -0.1 - tilt, D), wd, 'floor', 0.01);
+      for (const s of [-1, 1]) b.box(new V3(WALL_T, top - bot, D + 2 * WALL_T), b.P(s * hw, (top + bot) / 2, D / 2), b.qy, 'glass');
+      b.box(new V3(wd, -0.15 - bot, WALL_T), b.P(0, (-0.15 + bot) / 2, -WALL_T / 2), b.qy, 'shaft');                 // below the entry
+      b.box(new V3(wd, top - 2.3, WALL_T), b.P(0, (top + 2.3) / 2, -WALL_T / 2), b.qy, 'shaft');                     // above the entry
+      b.box(new V3(wd, Yex - bot, WALL_T), b.P(0, (Yex + bot) / 2, D + WALL_T / 2), b.qy, 'shaft');                  // front, up to the exit
+      b.box(new V3(wd, top - Yex - 2.6, WALL_T), b.P(0, (top + Yex + 2.6) / 2, D + WALL_T / 2), b.qy, 'shaft');      // above the exit
+      b.box(new V3(wd, WALL_T, D + 2 * WALL_T), b.P(0, top, D / 2), b.qy, 'shaft');
+      const m = b.basis(b.P(0, lo, 0.05), b.P(0, lo - tilt, D - 0.05)), origin = m.mid.subtract(m.up.scale(0.1));
+      for (let i = 0; i < n; i++)
+        b.parts.push({ k: 'mover', pos: origin.clone(), q: m.q.clone(), r: 2.2, boxes: [{ size: new V3(W - 0.1, 0.2, m.len), off: new V3(0, 0, 0), q: Q.Identity() }],
+          motion: { type: 'lift', speed, span, phase: i * gap } });
+      for (const s of [-1, 1]) for (const z of [0, D]) b.supports.push(b.P(s * hw, bot, z));
+      b.run([b.P(0, Yex, D + WALL_T), b.P(0, Yex - 0.35, D + WALL_T + 3)]);
+      return b.exit(0, Yex - 0.35, D + WALL_T + 3);
+    },
+    // A straight with a boost pad.
+    booster(b) {
+      b.run([b.P(0, 0, 0), b.P(0, -0.6, 8)]);
+      b.pad(b.P(0, -0.04, 0.5), b.P(0, -0.56, 7.5), 30, 9);
+      return b.exit(0, -0.6, 8);
+    },
+    // Boosted run-up, a vertical loop that shifts one lane sideways, then a brake pad.
+    loop(b, rng) {
+      const side = rng.sign(), rho = 3, L = 9, y0 = -0.6, shift = side * (W + 2 * WALL_T + 0.25), n = 28;
+      b.run([b.P(0, 0, 0), b.P(0, y0, L)]);
+      b.pad(b.P(0, -0.03, 0.5), b.P(0, y0 + 0.02, L + 0.3), 45, 19);
+      const pt = t => b.P(shift * (t - Math.sin(t)) / TAU, y0 + rho * (1 - Math.cos(t)), L + rho * Math.sin(t));
+      for (let i = 0; i < n; i++) {
+        const t0 = TAU * i / n, t1 = TAU * (i + 1) / n, tm = (t0 + t1) / 2, A = pt(t0), B = pt(t1);
+        const N = UP.scale(Math.cos(tm)).subtract(b.fwd.scale(Math.sin(tm))), t = B.subtract(A), len = t.length();
+        t.scaleInPlace(1 / len);
+        const r = V3.Cross(N, t).normalize(), nn = V3.Cross(t, r), q = Q.RotationQuaternionFromAxis(r, nn, t), mid = A.add(B).scale(0.5);
+        b.box(new V3(W + 2 * WALL_T, FLOOR_T, len + 0.25), mid.subtract(nn.scale(FLOOR_T / 2)), q, 'loop');
+        for (const s of [-1, 1]) b.box(new V3(WALL_T, 0.9, len + 0.25), mid.add(r.scale(s * (W + WALL_T) / 2)).add(nn.scale(0.44)), q, 'wall');
+        // The boost carries on up the first part of the loop, so a marble that slid back gets round from a standstill.
+        if (i < 5) b.parts.push({ k: 'zone', pos: mid.add(nn.scale(0.5)), r: 0.5, right: r, up: nn, dir: t, hx: W / 2 + 0.2, hy: 0.7, hz: len / 2 + 0.05, accel: 45, vmax: 19 });
+      }
+      b.run([b.P(shift, y0, L), b.P(shift, y0 - 0.5, L + 7)]);
+      b.pad(b.P(shift, y0 - 0.1, L + 1), b.P(shift, y0 - 0.45, L + 6.5), -40, 7);
+      return b.exit(shift, y0 - 0.5, L + 7);
+    },
+    // Vertical peg board with bins; the entry frame sits `H` above the ground (taller when the track dips below it).
+    finish(b, rng, H) {
+      const G = -H, wd = W + 0.3, nearH = H - FLOOR_T - 0.02, top = H + 5, rows = Math.min(16, Math.floor((H - 2.5) / 1.1));
+      b.box(new V3(wd, 0.2, FIN_LEN + 0.4), b.P(0, G + 0.1, FIN_LEN / 2), b.qy, 'board');
+      b.box(new V3(wd, top, 0.2), b.P(0, G + top / 2, FIN_LEN + 0.1), b.qy, 'board');
+      b.box(new V3(wd, nearH, 0.2), b.P(0, G + nearH / 2, -0.1), b.qy, 'board');
+      for (const s of [-1, 1]) b.box(new V3(0.06, top, FIN_LEN + 0.4), b.P(s * (W / 2 + 0.05), G + top / 2, FIN_LEN / 2), b.qy, 'glass');
+      for (let j = 1; j <= 5; j++) b.box(new V3(W, 1.2, 0.12), b.P(0, G + 0.8, PITCH * j), b.qy, 'board');
+      const pegQ = b.qy.multiply(Q.RotationAxis(new V3(1, 0, 0), Math.PI / 4));
+      for (let row = 0; row < rows; row++) {
+        const odd = row % 2;
+        for (let j = 1; j <= (odd ? 4 : 5); j++)
+          b.box(new V3(W, 0.3, 0.3), b.P(0, G + 2.4 + 1.1 * row, PITCH * j + (odd ? PITCH / 2 : 0)), pegQ, 'peg');
+      }
+      b.supports.length = 0;
+      return null;
+    }
+  };
+  const LABEL = { funnel: 'funnel', pins: 'pin field', bumpers: 'bumper field', helix: 'helix', zigzag: 'zigzag', stairs: 'stairs', jump: 'jump', splitter: 'splitter',
+    spinner: 'spinner', sliders: 'sliders', hammers: 'hammers', launcher: 'launcher', elevator: 'elevator', booster: 'boost pad', loop: 'loop' };
+
+  // Calls cb(x, yLow, yHigh, z) for points covering a part, about every half unit.
+  function samplePart(p, cb) {
+    if (p.k !== 'box' && p.k !== 'gate') {
+      const h = p.k === 'cyl' ? p.h / 2 : p.r;
+      cb(p.pos.x, p.pos.y - h, p.pos.y + h, p.pos.z); return;
+    }
+    const { x, y, z, w } = p.q, hx = p.size.x / 2, hy = p.size.y / 2, hz = p.size.z / 2;
+    const m00 = 1 - 2 * (y * y + z * z), m01 = 2 * (x * y - z * w), m02 = 2 * (x * z + y * w);
+    const m10 = 2 * (x * y + z * w), m11 = 1 - 2 * (x * x + z * z), m12 = 2 * (y * z - x * w);
+    const m20 = 2 * (x * z - y * w), m21 = 2 * (y * z + x * w), m22 = 1 - 2 * (x * x + y * y);
+    const nx = Math.max(1, Math.ceil(hx * 4)), nz = Math.max(1, Math.ceil(hz * 4));
+    for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) {
+      const u = -hx + 2 * hx * i / nx, v = -hz + 2 * hz * j / nz;
+      const wx = p.pos.x + m00 * u + m02 * v, wy = p.pos.y + m10 * u + m12 * v, wz = p.pos.z + m20 * u + m22 * v;
+      const ay = wy + m11 * hy, by = wy - m11 * hy, lo = Math.min(ay, by), hi = Math.max(ay, by);
+      cb(wx + m01 * hy, lo, hi, wz + m21 * hy); cb(wx - m01 * hy, lo, hi, wz - m21 * hy);
+    }
+  }
+  const cellKey = (x, z) => (Math.floor(x) + 2048) * 4096 + Math.floor(z) + 2048;
+  function cellsOf(parts) {
+    const cells = new Map();
+    for (const p of parts) samplePart(p, (x, lo, hi, z) => {
+      const k = cellKey(x, z), c = cells.get(k);
+      if (c) { if (lo < c[0]) c[0] = lo; if (hi > c[1]) c[1] = hi; } else cells.set(k, [lo, hi]);
+    });
+    return cells;
+  }
+  // A new module may touch its predecessor only around the connector.
+  function collides(cells, placed, at) {
+    for (let j = 0; j < placed.length; j++) {
+      const other = placed[j].cells, prev = j === placed.length - 1;
+      for (const [k, c] of cells) {
+        const o = other.get(k);
+        if (!o || c[0] - 0.7 >= o[1] || o[0] - 0.7 >= c[1]) continue;
+        if (prev && Math.hypot(Math.floor(k / 4096) - 2047.5 - at.x, k % 4096 - 2047.5 - at.z) < 4) continue;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function assemble(seed) {
+    const rng = makeRng(seed);
+    // Features: one wide field, one moving-part board, an elevator or a loop, and 2 or 3 others; no type twice.
+    const others = ['funnel', 'helix', 'zigzag', 'stairs', 'jump', 'splitter', 'booster', 'launcher'], feats = [];
+    for (const set of [['pins', 'bumpers'], ['spinner', 'sliders', 'hammers'], ['elevator', 'loop']]) {
+      feats.push(set.splice(rng.int(0, set.length - 1), 1)[0]); others.push(...set);
+    }
+    for (let n = rng.int(2, 3); n > 0; n--) feats.push(others.splice(rng.int(0, others.length - 1), 1)[0]);
+    for (let i = feats.length - 1; i > 0; i--) { const j = rng.int(0, i); [feats[i], feats[j]] = [feats[j], feats[i]]; }
+    const plan = ['start'];
+    for (const f of feats) plan.push('link', f);
+    plan.push('link', 'finish');
+
+    const placed = [];
+    let budget = 400;
+    function place(i, frame) {
+      if (i === plan.length) return true;
+      for (let a = 0; a < 6; a++) {
+        if (--budget < 0) return false;
+        const type = plan[i] === 'link' ? (rng() < 0.72 ? 'curve' : 'ramp') : plan[i];
+        let finH = FIN_H;
+        if (type === 'finish') {       // the board reaches down to the lowest point of the track
+          let low = frame.p.y - FIN_H + 0.6;
+          for (const m of placed) for (const c of m.cells.values()) if (c[0] < low) low = c[0];
+          finH = frame.p.y - low + 0.6;
+        }
+        const b = new Builder(frame), exit = MODULES[type](b, rng, finH), cells = cellsOf(b.parts);
+        if (collides(cells, placed, frame.p)) continue;
+        placed.push({ type, parts: b.parts, cells, supports: b.supports, pen: b.pen, finH, frame: { p: frame.p.clone(), fwd: b.fwd, right: b.right } });
+        if (place(i + 1, exit)) return true;
+        placed.pop();
+      }
+      return false;
+    }
+    if (!place(0, { p: new V3(0, 0, 0), yaw: rng.int(0, 7) * Math.PI / 4 })) return null;
+
+    // Posts down to the ground wherever nothing sits underneath.
+    const fin = placed[placed.length - 1].frame, ground = fin.p.y - placed[placed.length - 1].finH, posts = [];
+    for (const m of placed) for (const s of m.supports) {
+      const k = cellKey(s.x, s.z);
+      if (placed.some(o => { const c = o.cells.get(k); return c && c[0] < s.y - 0.8; })) continue;
+      posts.push({ k: 'cyl', d: 0.25, h: s.y - ground, pos: new V3(s.x, (s.y + ground) / 2, s.z), q: Q.Identity(), g: 'post' });
+    }
+    const modules = placed.map(m => ({ type: m.type, parts: m.parts }));
+    modules.push({ type: 'posts', parts: posts });
+
+    // Lift everything so the ground is y = 0, and measure the bounds.
+    const lift = -ground, min = new V3(1e9, 0, 1e9), max = new V3(-1e9, 0, -1e9);
+    for (const m of modules) for (const p of m.parts) {
+      p.pos.y += lift; if (p.vpos) p.vpos.y += lift;
+      samplePart(p, (x, lo, hi, z) => {
+        if (x < min.x) min.x = x; if (x > max.x) max.x = x; if (z < min.z) min.z = z; if (z > max.z) max.z = z; if (hi > max.y) max.y = hi;
+      });
+    }
+    const pen = placed[0].pen; pen.p.y += lift;
+    const cps = placed.map(m => { m.frame.p.y += lift; return m.frame; });   // checkpoints: one per module entry
+    return { seed, modules, pen, cps, fin, min, max, feats };
+  }
+
+  /* ---------- physics: one static body per module, one per bumper, one for the gate ---------- */
+  function buildPhysics(track) {
+    const world = new CANNON.World();
+    world.gravity.set(0, -15, 0);
+    world.solver.iterations = 10;
+    world.defaultContactMaterial.friction = 0.35;
+    world.defaultContactMaterial.restitution = 0.45;
+    world.addContactMaterial(new CANNON.ContactMaterial(MARBLE_MAT, MARBLE_MAT, { friction: 0, restitution: 0.6 }));
+    // Collision groups: 1 = static track, 2 = marbles, 4 = moving parts. Only marbles collide with the rest.
+    const fixed = body => { body.collisionFilterGroup = 1; body.collisionFilterMask = 2; world.addBody(body); };
+    const ground = new CANNON.Body({ mass: 0 });
+    ground.addShape(new CANNON.Plane());
+    ground.quaternion.setFromAxisAngle(new CANNON.Vec3(1, 0, 0), -Math.PI / 2);
+    fixed(ground);
+    let gate = null;
+    const movers = [], zones = [], cq = q => new CANNON.Quaternion(q.x, q.y, q.z, q.w);
+    for (const m of track.modules) {
+      const body = new CANNON.Body({ mass: 0 });
+      for (const p of m.parts) {
+        const at = new CANNON.Vec3(p.pos.x, p.pos.y, p.pos.z);
+        const boxShape = () => new CANNON.Box(new CANNON.Vec3(p.size.x / 2, p.size.y / 2, p.size.z / 2));
+        if (p.k === 'box' && p.solid) body.addShape(boxShape(), at, new CANNON.Quaternion(p.q.x, p.q.y, p.q.z, p.q.w));
+        else if (p.k === 'ball') body.addShape(new CANNON.Sphere(p.r), at);
+        else if (p.k === 'gate') {                       // kept out of the world until the caller adds it
+          gate = new CANNON.Body({ mass: 0 });
+          gate.addShape(boxShape()); gate.position.copy(at); gate.quaternion.set(p.q.x, p.q.y, p.q.z, p.q.w);
+          gate.collisionFilterGroup = 1; gate.collisionFilterMask = 2;
+        } else if (p.k === 'zone') zones.push(p);
+        else if (p.k === 'mover') {                      // kinematic: it pushes marbles and nothing pushes it
+          const mb = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC });
+          for (const bx of p.boxes) if (!bx.cyl)
+            mb.addShape(new CANNON.Box(new CANNON.Vec3(bx.size.x / 2, bx.size.y / 2, bx.size.z / 2)), new CANNON.Vec3(bx.off.x, bx.off.y, bx.off.z), cq(bx.q));
+          mb.position.copy(at); mb.quaternion.copy(cq(p.q));
+          mb.collisionFilterGroup = 4; mb.collisionFilterMask = 2;
+          world.addBody(mb); p.body = mb; movers.push({ m: p.motion, body: mb, at, q0: cq(p.q) });
+        } else if (p.k === 'bumper') {
+          const bb = new CANNON.Body({ mass: 0 });
+          bb.addShape(new CANNON.Sphere(p.r)); bb.position.copy(at);
+          bb.addEventListener('collide', e => {          // kick the marble away, along the board
+            const o = e.body; if (!o || o.mass === 0) return;
+            let dx = o.position.x - at.x, dy = o.position.y - at.y, dz = o.position.z - at.z;
+            const n = dx * p.up.x + dy * p.up.y + dz * p.up.z;
+            dx -= n * p.up.x; dy -= n * p.up.y; dz -= n * p.up.z;
+            const len = Math.hypot(dx, dy, dz) || 1; dx /= len; dy /= len; dz /= len;
+            const v = o.velocity, add = p.kick - (v.x * dx + v.y * dy + v.z * dz);
+            if (add > 0) { v.x += dx * add + p.up.x * 2; v.y += dy * add + p.up.y * 2; v.z += dz * add + p.up.z * 2; }
+            p.hit = performance.now();
+          });
+          fixed(bb);
+        }
+      }
+      if (body.shapes.length) fixed(body);
+    }
+    // After every step: pose the moving parts for the next one, and apply the speed pads.
+    const spin = new CANNON.Quaternion(), axis = new CANNON.Vec3();
+    const drive = () => {
+      const t = world.time, dt = world.dt || STEP;
+      for (const { m, body, at, q0 } of movers) {
+        if (m.type === 'spin') {
+          axis.set(m.axis.x, m.axis.y, m.axis.z); spin.setFromAxisAngle(axis, m.speed * t); spin.mult(q0, body.quaternion);
+          body.angularVelocity.set(m.axis.x * m.speed, m.axis.y * m.speed, m.axis.z * m.speed);
+        } else if (m.type === 'swing') {
+          const w = TAU / m.period, a = m.amp * Math.sin(w * t + m.phase), av = m.amp * w * Math.cos(w * t + m.phase);
+          axis.set(m.axis.x, m.axis.y, m.axis.z); spin.setFromAxisAngle(axis, a); spin.mult(q0, body.quaternion);
+          body.angularVelocity.set(m.axis.x * av, m.axis.y * av, m.axis.z * av);
+        } else if (m.type === 'slide') {
+          const w = TAU / m.period, o = m.amp * Math.sin(w * t + m.phase), v = m.amp * w * Math.cos(w * t + m.phase);
+          body.position.set(at.x + m.dir.x * o, at.y + m.dir.y * o, at.z + m.dir.z * o);
+          body.velocity.set(m.dir.x * v, m.dir.y * v, m.dir.z * v);
+        } else {
+          body.position.set(at.x, at.y + (m.phase + m.speed * t) % m.span, at.z);
+          body.velocity.set(0, m.speed, 0);
+        }
+        body.aabbNeedsUpdate = true;
+      }
+      if (zones.length) for (const o of world.bodies) {
+        if (o.type !== CANNON.Body.DYNAMIC) continue;
+        const p = o.position, v = o.velocity;
+        for (const z of zones) {
+          const dx = p.x - z.pos.x, dy = p.y - z.pos.y, dz = p.z - z.pos.z;
+          if (Math.abs(dx * z.dir.x + dy * z.dir.y + dz * z.dir.z) > z.hz || Math.abs(dx * z.up.x + dy * z.up.y + dz * z.up.z) > z.hy ||
+              Math.abs(dx * z.right.x + dy * z.right.y + dz * z.right.z) > z.hx) continue;
+          const gap = z.vmax - (v.x * z.dir.x + v.y * z.dir.y + v.z * z.dir.z);
+          const add = z.accel > 0 ? Math.min(z.accel * dt, gap) : Math.max(z.accel * dt, gap);
+          if (z.accel > 0 ? add > 0 : add < 0) { v.x += z.dir.x * add; v.y += z.dir.y * add; v.z += z.dir.z * add; }
+        }
+      }
+    };
+    world.addEventListener('postStep', drive); drive();
+    return { world, gate };
+  }
+  function marbleBody() {
+    const body = new CANNON.Body({ mass: 0.3, linearDamping: 0.1, angularDamping: 0.1, material: MARBLE_MAT });
+    body.addShape(new CANNON.Sphere(R));
+    body.collisionFilterGroup = 2; body.collisionFilterMask = 7;
+    return body;
+  }
+  // Put a body in the pen: u across (-1..1), v along (0..1), h above the floor.
+  function toPen(body, track, u, v, h) {
+    const e = track.pen, x = u * (PEN_W / 2 - 0.6), z = 0.6 + v * (PEN_L - 1.2);
+    body.position.set(e.p.x + e.right.x * x + e.fwd.x * z, e.p.y - PEN_SLOPE * z + h, e.p.z + e.right.z * x + e.fwd.z * z);
+    body.velocity.set(0, 0, 0); body.angularVelocity.set(0, 0, 0); body.quaternion.set(0, 0, 0, 1);
+  }
+  function inBins(pos, track) {
+    const f = track.fin, dx = pos.x - f.p.x, dz = pos.z - f.p.z, z = dx * f.fwd.x + dz * f.fwd.z, x = dx * f.right.x + dz * f.right.z;
+    return pos.y < 2.0 && z > 0 && z < FIN_LEN && Math.abs(x) < W / 2 + 0.3;
+  }
+  // Fast-forward eight test marbles with the gate open. Marbles that fall off or get stuck are dropped, as in a
+  // real round; the track passes if at least three reach the bins.
+  function testRun(world, track) {
+    const test = [];
+    for (let i = 0; i < 8; i++) {
+      const body = marbleBody(); toPen(body, track, (i - 3.5) / 4, 0.4 + (i % 2) * 0.4, 0.4);
+      world.addBody(body); test.push({ body, still: 0, home: 0, out: false });
+    }
+    let done = 0, lost = 0;
+    for (let step = 1; step <= 300 / STEP; step++) {
+      world.step(STEP);
+      if (step % 15) continue;
+      for (const t of test) {
+        if (t.out) continue;
+        const p = t.body.position;
+        if (inBins(p, track)) { if (++t.home > 10) { t.out = true; done++; world.removeBody(t.body); } continue; }
+        t.still = t.body.velocity.length() < 0.03 ? t.still + 1 : 0;
+        if (p.y < 0.45 || t.still > 40) { t.out = true; lost++; world.removeBody(t.body); }   // fell off, or stuck
+      }
+      if (done >= 3 && done + lost === test.length) return true;
+      if (lost > 5) return false;
+    }
+    return done >= 3;
+  }
+  function generate(seed) {
+    for (let tries = 0; tries < 60; tries++, seed++) {
+      const track = assemble(seed);
+      if (!track) continue;
+      const phys = buildPhysics(track);
+      if (testRun(phys.world, track)) return { track, world: phys.world, gate: phys.gate };
+    }
+    return null;
+  }
+
+  /* ================================================================
+     2. Scene
+     ================================================================ */
+  const canvas = document.getElementById('view');
+  const engine = new BABYLON.Engine(canvas, true, { stencil: false });
+  const scene = new BABYLON.Scene(engine);
+  scene.clearColor = new BABYLON.Color4(0.875, 0.906, 0.918, 1);
+
+  const hemi = new BABYLON.HemisphericLight('hemi', new V3(0.2, 1, -0.3), scene);
+  hemi.intensity = 0.6; hemi.groundColor = new C3(0.55, 0.52, 0.5);
+  const sun = new BABYLON.DirectionalLight('sun', new V3(-0.45, -1, 0.55), scene);
+  sun.intensity = 0.65;
+  const shadows = new BABYLON.ShadowGenerator(2048, sun);
+  shadows.useBlurExponentialShadowMap = true; shadows.blurKernel = 24;
+
+  const HOME = new V3(0, 8, 0), FOLLOW_DIST = 20;
+  let homeDist = 40;
+  const camera = new BABYLON.ArcRotateCamera('cam', -1.95, 1.0, 40, HOME.clone(), scene);
+  camera.lowerRadiusLimit = 4; camera.upperRadiusLimit = 400; camera.upperBetaLimit = 1.52;
+  camera.wheelDeltaPercentage = 0.01; camera.pinchDeltaPercentage = 0.01; camera.panningSensibility = 0;
+  camera.attachControl(canvas, true);
+  const homeRadius = () => homeDist * Math.max(1, 1.25 / engine.getAspectRatio(camera));
+
+  function mat(name, hex, opts) {
+    const m = new BABYLON.StandardMaterial(name, scene);
+    m.diffuseColor = C3.FromHexString(hex); m.specularColor = new C3(0.12, 0.12, 0.12);
+    return Object.assign(m, opts || {});
+  }
+  const mats = {
+    floor: mat('floor', '#ecc994'), wall: mat('wall', '#dcae72'), post: mat('post', '#8d6f4f'),
+    funnel: mat('funnel', '#5f9ea0'), board: mat('board', '#3f5a66'), peg: mat('peg', '#f3efe6'),
+    glass: mat('glass', '#cfe6ee', { alpha: 0.16, backFaceCulling: false }),
+    gate: mat('gate', '#c8452f', { alpha: 0.22, backFaceCulling: false }),
+    shaft: mat('shaft', '#3f5a66'), loop: mat('loop', '#e3b23c'), mover: mat('mover', '#6b4aa0'),
+    boost: mat('boost', '#ff7a1a', { emissiveColor: new C3(0.9, 0.35, 0.05) }), brake: mat('brake', '#2f7fd0', { emissiveColor: new C3(0.1, 0.35, 0.8) })
+  };
+  const ground = BABYLON.MeshBuilder.CreateDisc('ground', { radius: 1, tessellation: 64 }, scene);
+  ground.rotation.x = Math.PI / 2;
+  ground.material = mat('ground', '#b9c4bf', { specularColor: new C3(0, 0, 0) });
+  ground.receiveShadows = true;
+
+  let trackMeshes = [], bumperViews = [], moverViews = [], gateMesh = null;
+  function buildMeshes(track) {
+    for (const m of trackMeshes) { shadows.removeShadowCaster(m); m.dispose(); }
+    for (const v of bumperViews) v.mat.dispose();
+    trackMeshes = []; bumperViews = []; moverViews = [];
+    const groups = {};
+    for (const mod of track.modules) for (const p of mod.parts) {
+      let mesh;
+      if (p.k === 'box' || p.k === 'gate') mesh = BABYLON.MeshBuilder.CreateBox('b', { width: p.size.x, height: p.size.y, depth: p.size.z }, scene);
+      else if (p.k === 'cyl') mesh = BABYLON.MeshBuilder.CreateCylinder('c', { diameter: p.d, height: p.h, tessellation: 14 }, scene);
+      else if (p.k === 'bumper') {
+        mesh = BABYLON.MeshBuilder.CreateCylinder('bumper', { diameter: 2 * p.r, height: 0.7, tessellation: 32 }, scene);
+        mesh.position.copyFrom(p.vpos); mesh.rotationQuaternion = p.q.clone();
+        mesh.material = mat('bm', '#c8452f'); mesh.receiveShadows = true;
+        shadows.addShadowCaster(mesh); trackMeshes.push(mesh); bumperViews.push({ part: p, mat: mesh.material });
+        continue;
+      } else if (p.k === 'mover') {
+        const bits = p.boxes.map(bx => {
+          const bit = bx.cyl ? BABYLON.MeshBuilder.CreateCylinder('m', { diameter: bx.d, height: bx.h, tessellation: 20 }, scene)
+                             : BABYLON.MeshBuilder.CreateBox('m', { width: bx.size.x, height: bx.size.y, depth: bx.size.z }, scene);
+          bit.position.copyFrom(bx.off); bit.rotationQuaternion = bx.q.clone();
+          return bit;
+        });
+        mesh = BABYLON.Mesh.MergeMeshes(bits, true, true);
+        mesh.material = mats.mover; mesh.rotationQuaternion = p.q.clone(); mesh.position.copyFrom(p.pos);
+        shadows.addShadowCaster(mesh); trackMeshes.push(mesh); moverViews.push({ part: p, mesh });
+        continue;
+      } else continue;
+      mesh.position.copyFrom(p.pos); mesh.rotationQuaternion = p.q.clone();
+      if (p.k === 'gate') { mesh.material = mats.gate; gateMesh = mesh; trackMeshes.push(mesh); continue; }
+      (groups[p.g] = groups[p.g] || []).push(mesh);
+    }
+    for (const key in groups) {
+      const merged = BABYLON.Mesh.MergeMeshes(groups[key], true, true);
+      merged.material = mats[key]; merged.receiveShadows = key !== 'glass';
+      if (key !== 'glass') shadows.addShadowCaster(merged);
+      trackMeshes.push(merged);
+    }
+    const c = track.min.add(track.max).scale(0.5), span = track.max.subtract(track.min);
+    HOME.set(c.x, track.max.y * 0.45, c.z);
+    homeDist = 1.15 * Math.hypot(span.x, track.max.y, span.z);
+    ground.position.set(c.x, 0, c.z); ground.scaling.setAll(Math.max(60, Math.hypot(span.x, span.z) * 1.3));
+    sun.position = new V3(c.x + 40, 110, c.z - 50);
+  }
+
+  /* ---------- marbles ---------- */
+  const PALETTE = [['#c8452f', '#f4c9a8'], ['#1f6f8b', '#bfe3ea'], ['#e0a526', '#fff1c2'], ['#3d8a55', '#cdeccf'],
+                   ['#6b4aa0', '#dccdf2'], ['#d9638a', '#fbd6e2'], ['#2b3a55', '#aebbd6'], ['#e8e4da', '#c8452f']];
+  const marbleMats = PALETTE.map(([base, swirl], i) => {
+    const tex = new BABYLON.DynamicTexture('mt' + i, { width: 256, height: 128 }, scene, true);
+    const g = tex.getContext();
+    g.fillStyle = base; g.fillRect(0, 0, 256, 128);
+    g.strokeStyle = swirl; g.lineCap = 'round';
+    for (let k = 0; k < 3; k++) {
+      g.lineWidth = 7 + 5 * k; g.beginPath();
+      for (let x = 0; x <= 256; x += 8) g.lineTo(x, 34 + 30 * k + 14 * Math.sin(x / 256 * Math.PI * 4 + k * 2));
+      g.stroke();
+    }
+    tex.update();
+    const m = new BABYLON.StandardMaterial('mm' + i, scene);
+    m.diffuseTexture = tex; m.specularColor = new C3(1, 1, 1); m.specularPower = 120;
+    m.emissiveColor = C3.FromHexString(base).scale(0.12);
+    return m;
+  });
+
+  const $ = id => document.getElementById(id);
+  const ordinal = n => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+  const marbles = [];
+  let queue = [], world = null, track = null, gateBody = null;
+  let gateClosed = true, gateTimer = 0, round = 0, finished = 0, spawnClock = 0, checkClock = 0, penned = 0, liveCount = 0;
+  let leader = null, manual = null, overview = false;      // camera: follow `manual` if set, else the leader
+  let poll = null, teams = [], decided = false;            // decided: a winner is on screen (this race's, or the recorded one)
+
+  function addMarble(team) {
+    const mesh = BABYLON.MeshBuilder.CreateSphere('marble', { diameter: 2 * R, segments: 12 }, scene);
+    mesh.material = marbleMats[team.option];
+    mesh.rotationQuaternion = Q.Identity(); mesh.setEnabled(false);
+    shadows.addShadowCaster(mesh);
+    const m = { mesh, body: marbleBody(), live: false, rest: 0, cp: 0, stall: 0, home: false, team };
+    marbles.push(m); queue.push(m);
+  }
+  function retire(m) {
+    if (!m.live) return;
+    world.removeBody(m.body); m.live = false; m.rest = 0; m.mesh.setEnabled(false); queue.push(m);
+    if (m === manual) manual = null;
+  }
+  function showWinner(team, label) {
+    decided = true;
+    $('winnerLabel').textContent = label; $('winnerName').textContent = team.name; $('winnerDot').style.background = PALETTE[team.option][0];
+    $('winner').hidden = false;
+  }
+  // The first marble into the bins wins for its team. The organiser's race records it; any other run is a replay.
+  function firstHome(team) {
+    if (decided) return;
+    showWinner(team, 'First marble home — the winner is');
+    if (!poll.isAdmin) return;
+    $('status').textContent = 'Saving the result…';
+    api('/winner', { key, option: team.option })
+      .then(() => { $('status').textContent = 'Result recorded and shown to the voters.'; })
+      .catch(err => { $('status').textContent = 'The result was not saved: ' + err.message; });
+  }
+  function setGate(closed) {
+    if (closed === gateClosed) return;
+    gateClosed = closed; gateTimer = 0;
+    if (closed) world.addBody(gateBody); else { world.removeBody(gateBody); round++; finished = 0; $('round').textContent = round; $('done').textContent = 0; }
+    gateMesh.setEnabled(closed);
+  }
+  // Progress along the track: checkpoint index first, then closeness to the next checkpoint.
+  function progress(m) {
+    const next = track.cps[m.cp + 1], p = m.body.position;
+    return m.cp * 1000 - (next ? Math.hypot(p.x - next.p.x, p.y - next.p.y, p.z - next.p.z) : p.y);
+  }
+  const ranking = () => marbles.filter(m => m.live).sort((a, b) => progress(b) - progress(a));
+
+  function tick(dt) {
+    // Marbles come back into the pen only while the gate is closed.
+    if (gateClosed && queue.length) {
+      spawnClock += dt;
+      while (spawnClock > 0.04 && queue.length) {
+        spawnClock -= 0.04;
+        const m = queue[0];
+        toPen(m.body, track, Math.random() * 2 - 1, Math.random(), 1.2 + Math.random() * 1.6);
+        const p = m.body.position;
+        if (marbles.some(o => o.live && Math.abs(o.body.position.y - p.y) < 0.6 && Math.hypot(o.body.position.x - p.x, o.body.position.z - p.z) < 0.6)) continue;
+        queue.shift(); world.addBody(m.body); m.live = true; m.rest = 0; m.cp = 0; m.stall = 0; m.home = false; m.mesh.setEnabled(true);
+      }
+    }
+    // Gate: opens once every marble has settled in the pen, closes once the pen is empty.
+    if (gateClosed) { if (!queue.length && liveCount && penned === liveCount) { gateTimer += dt; if (gateTimer > 2.5) setGate(false); } else gateTimer = 0; }
+    else { gateTimer += dt; if (gateTimer > 1.5 && penned === 0) setGate(true); }
+
+    world.step(STEP, dt, 8);
+    for (const m of marbles) {
+      if (!m.live) continue;
+      const p = m.body.position, q = m.body.quaternion;
+      m.mesh.position.set(p.x, p.y, p.z); m.mesh.rotationQuaternion.set(q.x, q.y, q.z, q.w);
+    }
+
+    // Slower pass: checkpoints, finish, fallen and stuck marbles.
+    checkClock += dt;
+    if (checkClock < 0.1) return;
+    const cdt = checkClock; checkClock = 0; penned = 0; liveCount = 0;
+    for (const m of marbles) {
+      if (!m.live) continue;
+      const p = m.body.position;
+      for (let i = track.cps.length - 1; i > m.cp; i--) {      // any later checkpoint counts, so a skipped one is harmless
+        const c = track.cps[i], dx = p.x - c.p.x, dz = p.z - c.p.z;
+        if (dx * c.fwd.x + dz * c.fwd.z > 0 && Math.abs(p.y - c.p.y) < 1.4 && Math.hypot(dx, dz) < W) {
+          m.cp = i; m.stall = 0;
+          if (!leader || !leader.live || i > leader.cp) leader = m;   // the lead changes hands at checkpoints only
+          break;
+        }
+      }
+      if (inBins(p, track)) {
+        if (!m.home) { m.home = true; firstHome(m.team); }
+        m.rest += cdt;
+        if (m.rest > 2.2) { finished++; $('done').textContent = finished; retire(m); continue; }
+      } else if (p.y < 0.4) { retire(m); continue; }                                              // fell off
+      else if (m.body.velocity.length() < 0.03 && (m.cp > 0 || !gateClosed)) { m.rest += cdt; if (m.rest > 4) { retire(m); continue; } }   // stuck
+      else m.rest = 0;
+      if (m.cp > 0 && !m.home && (m.stall += cdt) > 45) { retire(m); continue; }                  // going nowhere: no new checkpoint for 45 s
+      liveCount++; if (m.cp === 0) penned++;
+    }
+    if (!leader || !leader.live) leader = ranking()[0] || null;
+  }
+
+  /* ---------- building a track ---------- */
+  function build(seed) {
+    $('recipe').textContent = 'Building track…';
+    setTimeout(() => {
+      const made = generate(seed);
+      if (!made) { $('recipe').textContent = 'No working track could be built for this poll.'; return; }
+      for (const m of marbles) { m.live = false; m.rest = 0; m.cp = 0; m.mesh.setEnabled(false); }
+      queue = marbles.slice(); leader = manual = null;
+      track = made.track; world = made.world; gateBody = made.gate;
+      buildMeshes(track);
+      world.addBody(gateBody); gateClosed = true; gateTimer = 0; round = 0; finished = 0; penned = 0; liveCount = 0;
+      $('round').textContent = 0; $('done').textContent = 0;
+      $('recipe').textContent = 'Track: gate, ' + track.feats.map(f => LABEL[f]).join(', ') + ', peg board.';
+      const start = overview ? HOME : track.pen.p;
+      camera.target.copyFrom(start); camera.radius = overview ? homeRadius() : FOLLOW_DIST;
+    }, 30);
+  }
+  /* ---------- controls ---------- */
+  let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const setPressed = (el, on) => el.setAttribute('aria-pressed', on ? 'true' : 'false');
+  setPressed($('pause'), paused); $('pause').textContent = paused ? 'Play' : 'Pause';
+  $('pause').onclick = () => { paused = !paused; setPressed($('pause'), paused); $('pause').textContent = paused ? 'Play' : 'Pause'; };
+  $('overview').onclick = () => { overview = !overview; setPressed($('overview'), overview); camera.radius = overview ? homeRadius() : FOLLOW_DIST; };
+  // Next steps one marble back in the running order, Previous one marble forward; the leader is the default.
+  function step(by) {
+    if (!track) return;
+    const order = ranking(), cur = order.indexOf(manual || leader), i = Math.max(0, Math.min(order.length - 1, (cur < 0 ? 0 : cur) + by));
+    manual = i === 0 ? null : order[i];
+    if (overview) { overview = false; setPressed($('overview'), false); camera.radius = FOLLOW_DIST; }
+  }
+  $('next').onclick = () => step(1);
+  $('prev').onclick = () => step(-1);
+
+  /* ---------- the poll: one team of marbles per option, sized by its votes ---------- */
+  const pollId = location.pathname.split('/')[2], key = new URLSearchParams(location.search).get('key') || '';
+  async function api(path, body) {
+    const res = await fetch('/api/polls/' + pollId + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'The server did not answer (' + res.status + ').');
+    return data;
+  }
+  $('back').href = '/p/' + pollId + (key ? '/admin?key=' + encodeURIComponent(key) : '');
+  api('?key=' + encodeURIComponent(key)).then(loaded => {
+    poll = loaded;
+    document.title = poll.question + ' · Race';
+    $('question').textContent = poll.question;
+    if (poll.status === 'open') { $('status').textContent = 'The poll is still open: the race starts once the organiser ends it.'; return; }
+    if (poll.status === 'closed' && !poll.isAdmin) { $('status').textContent = 'The organiser has not run the race yet.'; return; }
+    teams = poll.teams.filter(t => t.marbles > 0);
+    for (const team of teams) {
+      team.count = document.createElement('span'); team.count.className = 'num';
+      team.row = document.createElement('li');
+      const dot = document.createElement('span'), name = document.createElement('span');
+      dot.className = 'dot'; dot.style.background = PALETTE[team.option][0]; name.className = 'name'; name.textContent = team.name;
+      team.row.append(dot, name, team.count); $('teams').append(team.row);
+    }
+    // Deal the marbles team by team in turn, so no team owns the front of the pen queue.
+    for (let i = 0, left = true; left; i++) { left = false; for (const team of teams) if (i < team.marbles) { addMarble(team); left = true; } }
+    if (poll.status === 'finished') {
+      showWinner(poll.teams[poll.winner.option], 'Recorded winner');
+      $('status').textContent = 'Replay: the physics runs again, so marbles may fall differently.';
+    } else $('status').textContent = 'The first marble to reach the bins wins for its team.';
+    build(poll.seed);
+  }).catch(err => { $('status').textContent = err.message; });
+
+  let frame = 0;
+  scene.onBeforeRenderObservable.add(() => {
+    if (!track) return;
+    const dt = Math.min(engine.getDeltaTime() / 1000, 0.05), now = performance.now();
+    if (!paused) tick(dt);
+    for (const v of bumperViews) { const f = Math.max(0, 1 - (now - v.part.hit) / 250); v.mat.emissiveColor.set(f, f * 0.8, f * 0.5); }
+    for (const v of moverViews) {
+      const bp = v.part.body.position, bq = v.part.body.quaternion;
+      v.mesh.position.set(bp.x, bp.y, bp.z); v.mesh.rotationQuaternion.set(bq.x, bq.y, bq.z, bq.w);
+    }
+    const target = manual || leader, goal = !overview && target && target.live ? target.mesh.position : overview ? HOME : track.pen.p;
+    camera.target.addInPlace(goal.subtract(camera.target).scale(1 - Math.pow(0.02, dt)));
+    if (++frame % 30 === 0) {
+      let text = 'Overview';
+      if (!overview) {
+        if (!manual && gateClosed && queue.length) text = 'Marbles returning to the pen';
+        else if (!manual && gateClosed && penned === liveCount) text = 'Gate opens in a moment';
+        else if (!manual) text = 'Following the leader';
+        else { const order = ranking(); text = 'Following ' + ordinal(order.indexOf(manual) + 1) + ' of ' + order.length + ' on the track'; }
+      }
+      $('focus').textContent = text;
+      for (const team of teams) {
+        const on = marbles.reduce((n, m) => n + (m.team === team && m.live ? 1 : 0), 0);
+        team.count.textContent = on + ' / ' + team.marbles + ' on track';
+        team.row.classList.toggle('out', on === 0);
+      }
+    }
+  });
+
+  engine.runRenderLoop(() => scene.render());
+  addEventListener('resize', () => engine.resize());
+})();
+</script>
+</body>
+</html>

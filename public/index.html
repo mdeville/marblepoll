@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Marble poll</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<main>
+  <span class="brand">Marble poll</span>
+  <h1>Let the marbles decide</h1>
+  <p class="soft">People vote for every option they like. When you close the poll, each option gets a team of marbles sized by its votes, and the first marble down the track wins.</p>
+
+  <form class="panel" id="form">
+    <div class="field">
+      <label for="question">Question</label>
+      <input type="text" id="question" maxlength="200" placeholder="Where do we go for lunch?" required>
+    </div>
+    <div class="field">
+      <label id="optionsLabel">Options</label>
+      <ul class="plain" id="options" aria-labelledby="optionsLabel"></ul>
+      <div><button type="button" id="add">Add an option</button></div>
+    </div>
+    <p class="error" id="error" role="alert"></p>
+    <div><button type="submit" class="primary" id="create">Create poll</button></div>
+  </form>
+
+  <section class="panel" id="mine" hidden>
+    <h2>Your polls on this device</h2>
+    <ul class="plain" id="mineList"></ul>
+  </section>
+</main>
+<script src="/common.js"></script>
+<script>
+const MAX_OPTIONS = 8, list = $('options');
+
+function addOption() {
+  const input = el('input', { type: 'text', maxLength: 60 });
+  const remove = el('button', { type: 'button', textContent: 'Remove' });
+  const row = el('li', { className: 'row' }, input, remove);
+  remove.onclick = () => { row.remove(); renumber(); };
+  list.append(row);
+  renumber();
+  return input;
+}
+function renumber() {
+  const rows = [...list.children];
+  rows.forEach((row, i) => {
+    row.querySelector('input').placeholder = 'Option ' + (i + 1);
+    row.querySelector('input').setAttribute('aria-label', 'Option ' + (i + 1));
+    row.querySelector('button').disabled = rows.length <= 2;
+  });
+  $('add').disabled = rows.length >= MAX_OPTIONS;
+}
+for (let i = 0; i < 3; i++) addOption();
+$('add').onclick = () => addOption().focus();
+
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const question = $('question').value;
+  const options = [...list.querySelectorAll('input')].map(i => i.value.trim()).filter(Boolean);   // blank rows are skipped
+  $('error').textContent = '';
+  $('create').disabled = true;
+  try {
+    const made = await api('', { question, options });
+    const mine = JSON.parse(localStorage.getItem('marblepoll.mine') || '[]');
+    mine.unshift({ id: made.id, key: made.adminKey, question: question.trim() });
+    localStorage.setItem('marblepoll.mine', JSON.stringify(mine.slice(0, 20)));
+    location.href = '/p/' + made.id + '/admin?key=' + encodeURIComponent(made.adminKey);
+  } catch (err) {
+    $('error').textContent = err.message;
+    $('create').disabled = false;
+  }
+});
+
+const mine = JSON.parse(localStorage.getItem('marblepoll.mine') || '[]');
+if (mine.length) {
+  $('mine').hidden = false;
+  $('mineList').append(...mine.map(p => el('li', null, el('a', { href: '/p/' + p.id + '/admin?key=' + encodeURIComponent(p.key), textContent: p.question }))));
+}
+</script>
+</body>
+</html>

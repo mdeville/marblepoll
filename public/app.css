@@ -1,0 +1,61 @@
+/* Shared by the setup, vote and organiser pages. Same toy-workshop palette as the race. */
+:root {
+  --sky: #dfe7ea;
+  --ink: #23303a;
+  --ink-soft: #5b6b76;
+  --card: #faf8f3;
+  --line: rgba(35, 48, 58, 0.16);
+  --accent: #c8452f;
+  --ok: #3d8a55;
+  --font-display: "Bricolage Grotesque", "Trebuchet MS", sans-serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { min-height: 100%; margin: 0; }
+body { background: var(--sky); color: var(--ink); font: 1rem/1.5 var(--font-body); }
+main { width: 100%; max-width: 620px; margin: 0 auto; padding: 40px 16px 64px; display: flex; flex-direction: column; gap: 16px; }
+.brand { font: 600 0.95rem var(--font-display); color: var(--ink-soft); text-decoration: none; letter-spacing: 0.02em; }
+h1 { margin: 0; font: 600 2rem/1.1 var(--font-display); letter-spacing: -0.02em; overflow-wrap: anywhere; }
+h2 { margin: 0 0 8px; font: 600 1.1rem/1.2 var(--font-display); }
+p { margin: 0; }
+.soft { color: var(--ink-soft); font-size: 0.92rem; }
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+label { font-size: 0.85rem; font-weight: 600; color: var(--ink-soft); }
+input[type="text"] {
+  width: 100%; font: inherit; color: var(--ink); background: #fff;
+  border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px;
+}
+button, .button {
+  font: 600 0.92rem var(--font-body); color: var(--ink); background: #fff; text-decoration: none; display: inline-block;
+  border: 1px solid var(--line); border-radius: 9px; padding: 10px 16px; cursor: pointer;
+}
+button:hover, .button:hover { border-color: var(--ink-soft); }
+button:disabled { opacity: 0.45; cursor: default; }
+.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row > input { flex: 1; min-width: 0; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.error { color: var(--accent); font-weight: 600; font-size: 0.92rem; min-height: 1.4em; }
+.note { color: var(--ok); font-weight: 600; font-size: 0.92rem; }
+.dot { flex: none; width: 0.9em; height: 0.9em; border-radius: 50%; border: 1px solid var(--line); }
+ul.plain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+
+/* Vote choices: the whole row is the checkbox target. */
+.choice { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: #fff; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; font-size: 1rem; font-weight: 500; color: var(--ink); }
+.choice:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.choice input { width: 1.15em; height: 1.15em; accent-color: var(--accent); flex: none; }
+.choice span { overflow-wrap: anywhere; }
+
+/* Results: one bar per option. */
+.bar { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; align-items: center; }
+.bar .name { font-weight: 600; overflow-wrap: anywhere; }
+.bar .num { font-size: 0.88rem; color: var(--ink-soft); font-variant-numeric: tabular-nums; text-align: right; }
+.bar .track { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: rgba(35, 48, 58, 0.08); overflow: hidden; }
+.bar .fill { height: 100%; border-radius: 4px; }
+.winner { background: var(--ink); color: #fff; border-color: var(--ink); }
+.winner .soft { color: rgba(255, 255, 255, 0.7); }
+.winner strong { font: 600 1.8rem/1.15 var(--font-display); display: flex; align-items: center; gap: 12px; overflow-wrap: anywhere; }
+a { color: inherit; }

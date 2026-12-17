@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Marble poll</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<main>
+  <a class="brand" href="/">Marble poll</a>
+  <h1 id="question">Loading…</h1>
+
+  <form class="panel" id="voteForm" hidden>
+    <p class="soft">Pick every option you would be happy with. Each vote adds marbles to that option's team.</p>
+    <ul class="plain" id="choices"></ul>
+    <p class="error" id="error" role="alert"></p>
+    <div class="row">
+      <button type="submit" class="primary" id="submit">Vote</button>
+      <span class="note" id="saved" role="status"></span>
+    </div>
+  </form>
+
+  <section class="panel winner" id="winner" hidden></section>
+
+  <section class="panel" id="closed" hidden>
+    <h2 id="closedTitle">Voting is closed</h2>
+    <p class="soft" id="closedText"></p>
+    <ul class="plain" id="teams"></ul>
+    <div id="replay" hidden><a class="button" id="replayLink">Watch a replay</a></div>
+  </section>
+
+  <p class="error" id="fatal" role="alert"></p>
+</main>
+<script src="/common.js"></script>
+<script>
+let voter = localStorage.getItem('marblepoll.voter');
+if (!voter) {
+  voter = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+  localStorage.setItem('marblepoll.voter', voter);
+}
+let built = false, timer = 0;
+
+function render(poll) {
+  document.title = poll.question + ' · Marble poll';
+  $('question').textContent = poll.question;
+  const open = poll.status === 'open';
+  $('voteForm').hidden = !open;
+  $('closed').hidden = open;
+  if (open) {
+    if (!built) {          // built once, so a refresh never unticks what the voter is choosing
+      built = true;
+      $('choices').append(...poll.options.map((name, i) => {
+        const box = el('input', { type: 'checkbox', value: i, checked: (poll.myChoices || []).includes(i) });
+        box.onchange = () => { $('saved').textContent = ''; };
+        return el('li', null, el('label', { className: 'choice' }, box, el('span', { textContent: name })));
+      }));
+      if (poll.myChoices) voted();
+    }
+    return;
+  }
+  renderBars($('teams'), poll, i => poll.teams[i].marbles, teamText(poll));
+  if (poll.status === 'finished') {
+    showWinner($('winner'), poll);
+    $('closedTitle').textContent = 'Teams';
+    $('closedText').textContent = votersText(poll.voters);
+    $('replayLink').href = '/p/' + poll.id + '/race';
+    $('replay').hidden = false;
+    clearInterval(timer);
+  } else {
+    $('closedText').textContent = votersText(poll.voters) + ' The organiser is about to run the race; the winner will show up here.';
+  }
+}
+function voted() {
+  $('submit').textContent = 'Change my vote';
+  $('saved').textContent = 'Your vote is in. You can change it until the poll closes.';
+}
+
+async function refresh() {
+  try { render(await api('/' + pollId + '?voter=' + voter)); $('fatal').textContent = ''; }
+  catch (err) { if (!built && $('closed').hidden) { $('question').textContent = 'Marble poll'; $('fatal').textContent = err.message; } }
+}
+
+$('voteForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const choices = [...$('choices').querySelectorAll('input:checked')].map(i => +i.value);
+  $('error').textContent = '';
+  if (!choices.length) { $('error').textContent = 'Pick at least one option.'; return; }
+  $('submit').disabled = true;
+  try { render(await api('/' + pollId + '/vote', { voter, choices })); voted(); }
+  catch (err) { $('error').textContent = err.message; refresh(); }
+  $('submit').disabled = false;
+});
+
+refresh();
+timer = setInterval(refresh, 4000);
+</script>
+</body>
+</html>

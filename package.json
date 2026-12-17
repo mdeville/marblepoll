@@ -1,0 +1,9 @@
+{
+  "name": "marblepoll",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Polls decided by a marble race",
+  "license": "UNLICENSED",
+  "engines": { "node": ">=26" },
+  "scripts": { "start": "node server.js", "dev": "node --watch server.js" }
+}

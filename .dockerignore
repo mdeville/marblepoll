@@ -1,0 +1,8 @@
+.git
+data
+node_modules
+flake.nix
+flake.lock
+README.md
+.envrc
+.direnv
