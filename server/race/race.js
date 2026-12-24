@@ -52,7 +52,7 @@ function testRun(track) {
 // the option of the first marble home (null if none got there) and how many marbles arrived and did not.
 function run(track, lineup, rng) {
   const recorder = new Recorder(track, lineup), world = new World(track, n => recorder.bump(world.time, n));
-  const marbles = lineup.map((option, n) => ({ ...world.marble(), n, option, live: false, home: false, cp: 0, still: 0, progressAt: 0 }));
+  const marbles = lineup.map((option, n) => Object.assign(world.marble(), { n, option, live: false, home: false, cp: 0, still: 0, progressAt: 0 }));
   const waiting = marbles.slice(), lost = {};
   let live = 0, home = 0, winner = null, gateAt = Infinity;
   const retire = (m, why) => {

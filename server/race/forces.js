@@ -10,7 +10,7 @@ export function kick(bumper, p, v) {
   push1(d, up, -dot(d, up));
   const len = Math.hypot(d.x, d.y, d.z) || 1, away = { x: d.x / len, y: d.y / len, z: d.z / len };
   const add = bumper.kick - dot(v, away);
-  if (add > 0) { push1(v, away, add); push1(v, up, 2); }
+  if (add > 0) { push1(v, away, add); push1(v, up, Math.max(0, 2 - dot(v, up))); }      // not 2 more each time: that adds up between two bumpers
 }
 
 // A speed pad, for one step: pulls the marble's speed along the lane towards `vmax`. True when it did something.

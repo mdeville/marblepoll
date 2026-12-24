@@ -67,6 +67,21 @@ test('a seed always gives the same race, and playing the recording shows the sam
   assert.equal(player.finished, 0);
 });
 
+test('bumpers kick the marbles of a real race', () => {
+  let seed = 1;
+  while (!assemble(seed)?.feats.includes('bumpers')) seed++;
+  const recording = readRecording(bufferOf(runRace(seed, Array(30).fill(0)).recording)), at = { p: {}, q: {} };
+  assert.ok(recording.recipe.includes('bumper field'));
+  assert.ok(recording.bumps.length > 10, recording.bumps.length + ' hits');
+  // Right after a hit, some marble next to that bumper is moving away at about the bumper's 15 units a second.
+  const bumpers = recording.track.parts.filter(p => p.k === 'bumper');
+  const kicked = recording.bumps.filter(([t, n]) => recording.marbles.some((_, m) => {
+    const b = bumpers[n].pos, frame = 1 / recording.fps, from = { ...recording.sample(m, t + frame, at).p }, to = recording.sample(m, t + 2 * frame, at).p;
+    return Math.hypot(from.x - b.x, from.y - b.y, from.z - b.z) < 2.2 && Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) / frame > 9;
+  }));
+  assert.ok(kicked.length > recording.bumps.length / 2, kicked.length + ' of ' + recording.bumps.length);
+});
+
 test('closing a poll runs its race in a worker; a failed one is reported', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'marblepoll-race-'));
   try {

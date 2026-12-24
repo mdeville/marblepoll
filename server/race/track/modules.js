@@ -89,7 +89,7 @@ export const MODULES = {
     return w.exit;
   },
   bumpers(b, rng) {
-    const Wb = 11, Lb = rng.range(10, 13), w = b.wide(Wb, Lb, 0.17, 3.5, Wb * 0.5, 0.8), spots = [[rng.range(-0.5, 0.5), 2.2]];
+    const Wb = 11, Lb = rng.range(10, 13), w = b.wide(Wb, Lb, 0.17, 3.5, Wb * 0.5, 1.1), spots = [[rng.range(-0.5, 0.5), 2.2]];
     const want = rng.int(6, 9);
     for (let t = 0; t < 80 && spots.length < want; t++) {
       const x = rng.range(-(Wb / 2 - 2), Wb / 2 - 2), z = rng.range(3.5, w.m.len - 1.6);
@@ -141,7 +141,7 @@ export const MODULES = {
   },
   // Rotating cross on a wide board.
   spinner(b, rng) {
-    const w = b.wide(7.5, 7.5, 0.14, 3, 3.5, 1.3), speed = rng.sign() * rng.range(3.5, 5.5), boxes = [];
+    const w = b.wide(7.5, 7.5, 0.14, 3, 3.5, 1.3), speed = rng.sign() * rng.range(2.5, 4), boxes = [];
     for (const a of [0, Math.PI / 2]) boxes.push({ size: new V3(0.3, 0.6, 6.2), off: new V3(0, 0, 0), q: Q.RotationAxis(UP, a) });
     boxes.push({ cyl: true, d: 1.0, h: 0.75, off: new V3(0, 0.05, 0), q: Q.Identity() });
     b.parts.push({ k: 'mover', pos: w.pt(0, w.m.len / 2, 0.34), q: w.m.q.clone(), r: 3.2, boxes, motion: { type: 'spin', axis: w.m.up, speed } });
@@ -158,7 +158,7 @@ export const MODULES = {
   // A bridge with only low walls, swept by pendulum hammers that knock marbles off the side.
   hammers(b, rng) {
     const L = 12.5, s = 0.1, A = b.P(0, 0, 0), B = b.P(0, -s * L, L), m = b.slab(A, B, W + 2 * WALL_T);
-    for (const sd of [-1, 1]) b.wall(A.add(m.right.scale(sd * (W + WALL_T) / 2)), B.add(m.right.scale(sd * (W + WALL_T) / 2)), m.up, 0.7);
+    for (const sd of [-1, 1]) b.wall(A.add(m.right.scale(sd * (W + WALL_T) / 2)), B.add(m.right.scale(sd * (W + WALL_T) / 2)), m.up, 0.5);
     b.supports.push(m.mid.subtract(m.up.scale(FLOOR_T)));
     for (let i = 0; i < 2; i++) {
       const z = 3.6 + i * 5, y = -s * z;
