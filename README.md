@@ -7,7 +7,7 @@ Polls decided by a marble race.
 2. Voters tick every option they like (multiple choice). They can change their vote until the poll closes.
 3. The organiser ends the poll. 100 marbles are shared between the options in proportion to their votes; an option
    with at least one vote always gets a marble.
-4. The server runs the race on a procedurally generated track (cannon.js) and records it. The organiser plays it first
+4. The server runs the race on a procedurally generated track (Rapier) and records it. The organiser plays it first
    (BabylonJS): the first marble to reach the bins wins for its team, and the result then appears on the voting page.
 
 The race is run once, on the server, when the poll closes: neither reloading the page nor the organiser can change who
@@ -37,7 +37,7 @@ npm run dev        # http://localhost:3000, restarts on change
 
 Use the Dockerfile build pack. The container listens on port 3000 and answers `GET /healthz`. Polls and races live in
 `/data`: add a persistent volume mounted there, or they are lost on every redeploy. A race takes
-about ten seconds of one CPU core and leaves a recording of one to two megabytes; races run one at a time.
+a few seconds of one CPU core and leaves a recording of one to two megabytes; races run one at a time.
 
 ```sh
 docker build -t marblepoll .
@@ -61,8 +61,7 @@ server/
   race/
     worker.js      the worker thread: one race, start to finish
     race.js        the race itself: finds a track that works, pen, gate, checkpoints, finish
-    physics.js     the only file that knows cannon.js: a World of marbles on a track, with our own mesh collisions
-    triangle.js    closest point on a triangle, for those collisions
+    physics.js     the only file that knows Rapier: a World of marbles on a track
     forces.js      bumper kicks and speed pads
     recorder.js    writes the recording
     track/         the generator, pure data: rng.js, builder.js (lays parts), modules.js (one function per track
@@ -92,10 +91,10 @@ test/            `npm test`
 To add a track piece, write its function in `server/race/track/modules.js`, give it a name in `LABEL`, and add
 it to a feature list in `assemble.js`.
 
-Straight track pieces are built from boxes (`box`, and the helpers on top of it: `slab`, `wall`, `board`, `run`), which is
-what cannon.js collides marbles with best. Bends, the helix, the loop and the funnel are truly curved: `Builder.sweep`
-draws an outline along a path into a triangle mesh, and `lane` and `bend` use it for whole lanes. Marbles collide with meshes through our own test in `physics.js`, not
-cannon.js's `Trimesh`; the comment there says why.
+Straight track pieces are built from boxes (`box`, and the helpers on top of it: `slab`, `wall`, `board`, `run`).
+Bends, the helix, the loop and the funnel are truly curved: `Builder.sweep` draws an outline along a path into a
+triangle mesh, and `lane` and `bend` use it for whole lanes. In `physics.js` a mesh becomes a Rapier trimesh with
+`FIX_INTERNAL_EDGES`, so marbles do not trip over the edges inside a smooth surface.
 
 ## Tests
 

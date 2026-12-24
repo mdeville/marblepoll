@@ -44,6 +44,7 @@ function testRun(track) {
       if (home) done++; else lost++;
     }
   }
+  world.free();
   return done >= 3;
 }
 
@@ -94,6 +95,7 @@ function run(track, lineup, rng) {
     }
     if (step % RECORD === 0) recorder.frame(marbles);
   }
+  world.free();
   return { winner, home, lost, recorder };
 }
 
