@@ -9,6 +9,7 @@ import { assemble } from '../server/race/track/assemble.js';
 import { runRace, lineUp } from '../server/race/race.js';
 import { createRaces } from '../server/races.js';
 import { createStore } from '../server/store.js';
+import { RACE_KEEP, MAX_QUEUE } from '../server/config.js';
 import { createPoll, closePoll } from '../server/polls.js';
 import { readRecording } from '../public/js/race/recording.js';
 import { Player } from '../public/js/race/player.js';
@@ -51,6 +52,10 @@ test('a seed always gives the same race, and playing the recording shows the sam
   const recording = readRecording(bufferOf(first.recording)), winners = [];
   const player = new Player(recording, { onFirstHome: option => winners.push(option) });
   assert.deepEqual(recording.marbles, lineup);
+  for (const [t, n] of recording.enters) for (const after of [0, 0.01, 0.02, 0.03]) {      // no marble flies in from elsewhere
+    const { p } = recording.sample(n, t + after, { p: {}, q: {} });
+    assert.ok(Math.abs(p.y - recording.track.pen.y) < 4, 'marble ' + n + ' at ' + p.y);
+  }
   let last = null;
   while (!player.over) {
     player.advance(1 / 60);
@@ -101,8 +106,35 @@ test('closing a poll runs its race in a worker; a failed one is reported', async
     assert.equal(recording.marbles[recording.homes[0][1]], result.option);
 
     const broken = createRaces({ store, dataDir, run: async () => { throw new Error('expected by this test'); } }), other = closed('bcde2345');
+    const { seed } = other;
     broken.state(other);
     await broken.idle();
-    assert.equal(broken.state(other), 'failed');
+    assert.equal(broken.state(store.load(other.id)), 'failed');
+    assert.notEqual(store.load(other.id).seed, seed);    // the same seed would fail again
+
+    // A recording goes after 90 days. The poll is then as one without a recording, if its winner is known by all.
+    await races.sweep(Date.now() + RACE_KEEP - 60000);
+    assert.equal(races.state(store.load(poll.id)), 'ready');
+    await races.sweep(Date.now() + RACE_KEEP + 60000);
+    assert.equal(races.state({ ...store.load(poll.id), status: 'finished' }), 'none');
+    await assert.rejects(races.read(poll.id), { status: 404 });
+  } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('only so many races wait at a time', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'marblepoll-queue-'));
+  try {
+    const store = createStore(dataDir), ids = Array.from({ length: MAX_QUEUE + 1 }, (_, i) => 'abcdef' + 'abcdefghjkmnpqrstuvwxyz'[i] + '2');
+    const polls = ids.map(id => { const poll = createPoll(id, { question: 'Q', options: ['A', 'B'] }); closePoll(poll, { key: poll.adminKey }); store.save(poll); return poll; });
+    let ran = 0;
+    const races = createRaces({ store, dataDir, run: async () => { ran++; return { winner: 0, recording: Buffer.from('x') }; } });
+    for (const poll of polls) assert.equal(races.state(poll), 'running');
+    assert.ok(races.full);
+    await races.idle();
+    assert.equal(ran, MAX_QUEUE);
+    assert.ok(!races.full);
+    races.state(store.load(ids.at(-1)));                 // asked again, now that there is room
+    await races.idle();
+    assert.equal(races.state(store.load(ids.at(-1))), 'ready');
   } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
 });

@@ -13,7 +13,8 @@ export class Recorder {
     this.lastBump = [];
     this.gateOpen = 0;
   }
-  enter(t, n) { this.enters.push([t, n]); }
+  // The frame before a marble enters gets its starting point `p`, so that blending into the next one starts there.
+  enter(t, n, p) { this.enters.push([t, n]); this.frames.at(-1).set([p.x, p.y, p.z, 0, 0, 0, 1], n * 7); }
   out(t, n) { this.outs.push([t, n]); }
   home(t, n) { this.homes.push([t, n]); }
   checkpoint(t, n, cp) { this.checkpoints.push([t, n, cp]); }

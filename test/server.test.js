@@ -7,7 +7,7 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import http from 'node:http';
 import net from 'node:net';
-import { PUBLIC_DIR } from '../server/config.js';
+import { PUBLIC_DIR, MAX_CREATED, MAX_CLOSED } from '../server/config.js';
 import { createStore } from '../server/store.js';
 import { createRaces } from '../server/races.js';
 import { createApp } from '../server/app.js';
@@ -17,7 +17,7 @@ before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'marblepoll-test-'));
   const store = createStore(dataDir);
   races = createRaces({ store, dataDir, run: async () => ({ winner: 1, recording: gzipSync('the race') }) });      // the real one: race.test.js
-  server = http.createServer(createApp({ store, races, publicDir: PUBLIC_DIR }));
+  server = http.createServer(createApp({ store, races, publicDir: PUBLIC_DIR, proxies: 1 }));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = 'http://127.0.0.1:' + server.address().port;
 });
@@ -67,6 +67,21 @@ test('a malformed address is refused, and the server lives on', async () => {
   });
   assert.match(answer, /^HTTP\/1.1 400/);
   assert.equal((await get('/healthz')).status, 200);
+});
+
+test('one visitor can only create and end so many polls, and others are not affected', async () => {
+  const from = (ip, path, body) => fetch(origin + path, { method: 'POST', headers: { 'X-Forwarded-For': ip }, body: JSON.stringify(body) });
+  const made = [];
+  for (let i = 0; i < MAX_CREATED; i++) made.push(await (await from('192.0.2.1', '/api/polls', { question: 'Q', options: ['A', 'B'] })).json());
+  assert.equal((await from('192.0.2.1', '/api/polls', { question: 'Q', options: ['A', 'B'] })).status, 429);
+  assert.equal((await from('192.0.2.2', '/api/polls', { question: 'Q', options: ['A', 'B'] })).status, 201);
+
+  const close = (ip, { id, adminKey }) => from(ip, '/api/polls/' + id + '/close', { key: adminKey });
+  for (let i = 0; i < MAX_CLOSED; i++) { assert.equal((await close('192.0.2.1', made[i])).status, 200); await races.idle(); }
+  assert.equal((await close('192.0.2.1', made[MAX_CLOSED])).status, 429);
+  assert.equal((await (await get('/api/polls/' + made[MAX_CLOSED].id)).json()).status, 'open');      // refused means unchanged
+  assert.equal((await close('192.0.2.2', made[MAX_CLOSED])).status, 200);
+  await races.idle();
 });
 
 test('the API answers errors as JSON', async () => {

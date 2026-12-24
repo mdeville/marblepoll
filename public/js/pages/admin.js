@@ -33,7 +33,7 @@ function render(poll) {
     $('race').textContent = 'Watch a replay';
     $('race').classList.remove('primary');
     $('raceActions').hidden = poll.race === 'none';
-    $('help').textContent = 'The result is shown to the voters, who can watch the same race again.';
+    $('help').textContent = 'The result is shown to the voters' + (poll.race === 'none' ? '.' : ', who can watch the same race again for 90 days.');
     clearInterval(timer);
   } else {
     $('help').textContent = 'The race is decided when the poll ends, and plays on your screen first: share it if people want to watch. The first marble to reach the bins wins for its team, and the voting page shows the result as soon as you have seen it.';

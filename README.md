@@ -28,10 +28,11 @@ npm install
 npm run dev        # http://localhost:3000, restarts on change
 ```
 
-| Variable   | Default  | Purpose                              |
-| ---------- | -------- | ------------------------------------ |
-| `PORT`     | `3000`   | Port the server listens on           |
-| `DATA_DIR` | `./data` | Where polls and races are stored     |
+| Variable      | Default  | Purpose                                                          |
+| ------------- | -------- | ---------------------------------------------------------------- |
+| `PORT`        | `3000`   | Port the server listens on                                       |
+| `DATA_DIR`    | `./data` | Where polls and races are stored                                 |
+| `TRUST_PROXY` | `0`      | How many reverse proxies stand in front (the Docker image: `1`)  |
 
 ## Deploy (Coolify)
 
@@ -41,8 +42,12 @@ a few seconds of one CPU core and leaves a recording of one to two megabytes; ra
 
 ```sh
 docker build -t marblepoll .
-docker run -p 3000:3000 -v marblepoll-data:/data marblepoll
+docker run -p 3000:3000 -e TRUST_PROXY=0 -v marblepoll-data:/data marblepoll
 ```
+
+The limits per visitor go by IP address, which the server learns from its reverse proxy. The image expects exactly one,
+as with Coolify. With another in front (Cloudflare, for example) set `TRUST_PROXY=2`; with none, `TRUST_PROXY=0`. Too
+low, and all visitors share one limit; too high, and anyone can dodge it.
 
 ## Layout
 
@@ -57,6 +62,7 @@ server/
   store.js       one JSON file per poll
   races.js       runs the race of each closed poll in a worker thread, keeps the recordings
   app.js         HTTP: the JSON API (/api/polls), the pages, the static files
+  limits.js      who a visitor is, and how much one may do per hour
   errors.js      HttpError, an error whose message the visitor may see
   race/
     worker.js      the worker thread: one race, start to finish
@@ -109,6 +115,9 @@ only tested by watching it.
 
 ## Limits worth knowing
 
+- A visitor (an IP address) can create 20 polls and end 10 per hour. People behind one office or school connection
+  share that. At most 20 races wait at a time. All are in `server/config.js`.
+- Recordings are deleted after 90 days. The poll keeps its winner but loses its replay.
 - One vote per browser: the voter id lives in local storage, so nothing stops someone voting again from another
   browser.
 - The organiser key is in the organiser URL. Anyone who has that URL can end the poll.

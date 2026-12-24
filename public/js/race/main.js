@@ -1,7 +1,7 @@
 // The race page: loads the poll and the recording of its race, and connects the player to the stage, the card and its
 // buttons.
 import { $, el } from '../dom.js';
-import { api, pollId, adminKey as key } from '../api.js';
+import { api, pollId, adminKey as key, isTemporary, failure } from '../api.js';
 import { TEAM_COLORS } from '../colors.js';
 import { readRecording } from './recording.js';
 import { createStage } from './stage.js';
@@ -12,6 +12,7 @@ const setPressed = (button, on) => button.setAttribute('aria-pressed', on ? 'tru
 
 const stage = createStage($('view'));
 let race = null;                         // the Player, once the recording is here
+const RETRY = 3000;                      // ms before a request that failed is sent again
 let poll = null;
 const teams = [];                        // the poll's teams that have marbles, each with its row in the card
 let decided = false;                     // the winner is on screen
@@ -30,9 +31,15 @@ function firstHome(option) {
   if (decided) return;
   showWinner(poll.teams[option], 'First marble home — the winner is');
   $('status').textContent = 'Telling the voters…';
+  reveal();
+}
+function reveal() {
   api('/' + pollId + '/reveal', { key })
     .then(() => { $('status').textContent = 'The result is now shown to the voters.'; })
-    .catch(err => { $('status').textContent = 'The voters could not be told: ' + err.message; });
+    .catch(err => {
+      $('status').textContent = 'The voters could not be told: ' + err.message + (isTemporary(err) ? ' Trying again…' : '');
+      if (isTemporary(err)) setTimeout(reveal, RETRY);
+    });
 }
 
 /* ---------- controls ---------- */
@@ -77,21 +84,22 @@ addEventListener('blur', () => { fast = false; held.clear(); });
 const query = '?key=' + encodeURIComponent(key);
 $('back').href = '/p/' + pollId + (key ? '/admin' + query : '');
 
+// Resolves to the recording, or to nothing when there is none to show (yet).
 async function load() {
   poll = await api('/' + pollId + query);
   document.title = poll.question + ' · Race';
   $('question').textContent = poll.question;
   if (poll.status === 'open') { $('status').textContent = 'The poll is still open: the race starts once the organiser ends it.'; return; }
   if (poll.status === 'closed' && !poll.isAdmin) { $('status').textContent = 'The organiser has not shown the race yet.'; return; }
-  if (poll.race === 'none') { showWinner(poll.winner, 'Recorded winner'); $('status').textContent = 'There is no recording of this race.'; return; }
+  if (poll.race === 'none') { showWinner(poll.winner, 'Recorded winner'); $('status').textContent = 'There is no recording of this race: they are kept for 90 days.'; return; }
   if (poll.race !== 'ready') {
     $('status').textContent = poll.race === 'failed' ? 'The race could not be run. Trying again in a minute…' : 'Building the track and preparing the race…';
     setTimeout(start, 1500);
     return;
   }
   const res = await fetch('/api/polls/' + pollId + '/race' + query);
-  if (!res.ok) throw new Error('The recording of the race could not be loaded (' + res.status + ').');
-  show(readRecording(await res.arrayBuffer()));
+  if (!res.ok) throw failure('The recording of the race could not be loaded (' + res.status + ').', res.status);
+  return readRecording(await res.arrayBuffer());
 }
 function show(recording) {
   for (const team of poll.teams.filter(t => t.marbles > 0)) {
@@ -111,7 +119,16 @@ function show(recording) {
   stage.addMarbles(race.marbles);
   stage.jumpTo(overview ? stage.home : recording.track.pen); stage.zoom(overview);
 }
-const start = () => load().catch(err => { $('status').textContent = err.message; });
+async function start() {
+  let recording;
+  try { recording = await load(); }
+  catch (err) {
+    $('status').textContent = err.message + (isTemporary(err) ? ' Trying again…' : '');
+    if (isTemporary(err)) setTimeout(start, RETRY);
+    return;
+  }
+  if (recording) show(recording);
+}
 start();
 
 /* ---------- every frame ---------- */

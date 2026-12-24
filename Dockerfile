@@ -1,6 +1,7 @@
 # No build step: the image is Node, the physics engine and the source.
 FROM node:26-alpine
-ENV NODE_ENV=production PORT=3000 DATA_DIR=/data
+# TRUST_PROXY=1: made to run behind one reverse proxy (Coolify's). Set it to 0 when the port is open to the internet.
+ENV NODE_ENV=production PORT=3000 DATA_DIR=/data TRUST_PROXY=1
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts

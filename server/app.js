@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { HttpError, bad } from './errors.js';
-import { MAX_BODY } from './config.js';
+import { MAX_BODY, TRUST_PROXY, LIMIT_PERIOD, MAX_CREATED, MAX_CLOSED } from './config.js';
+import { createLimit, visitorOf } from './limits.js';
 import { createPoll, publicView, vote, closePoll, reveal, requireRace } from './polls.js';
 
 const TEXT = 'text/plain; charset=utf-8';
@@ -42,7 +43,9 @@ function readJson(req) {
 }
 
 // The request handler for http.createServer. `store` comes from createStore and `races` from createRaces; `publicDir` holds the pages.
-export function createApp({ store, races, publicDir }) {
+export function createApp({ store, races, publicDir, proxies = TRUST_PROXY }) {
+  const countCreated = createLimit(MAX_CREATED, LIMIT_PERIOD, 'You have created many polls in a short time. Please try again in an hour.');
+  const countClosed = createLimit(MAX_CLOSED, LIMIT_PERIOD, 'You have ended many polls in a short time. Please try again in an hour.');
   const view = (poll, viewer) => ({ ...publicView(poll, viewer), race: races.state(poll) });
 
   async function handleApi(req, res, url) {
@@ -51,6 +54,7 @@ export function createApp({ store, races, publicDir }) {
     if (parts.length === 1) {
       if (req.method !== 'POST') throw new HttpError(405, 'Method not allowed.');
       const poll = createPoll(store.newId(), await readJson(req));
+      countCreated(visitorOf(req, proxies));
       store.save(poll);
       return send(res, 201, { id: poll.id, adminKey: poll.adminKey });
     }
@@ -68,6 +72,10 @@ export function createApp({ store, races, publicDir }) {
     const body = await readJson(req);
     poll = structuredClone(load());         // read again after the wait, and changed only if saving works
     action(poll, body);
+    if (action === closePoll) {              // checked last, so a request refused for another reason does not count
+      if (races.full) throw new HttpError(503, 'Many races are waiting to be run. Please try again in a minute.');
+      countClosed(visitorOf(req, proxies));
+    }
     store.save(poll);
     send(res, 200, view(poll, body));
   }

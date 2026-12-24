@@ -82,12 +82,15 @@ export function vote(poll, body) {
   poll.votes[body.voter] = choices;
 }
 
+// The track and the race follow from the seed.
+export const newSeed = () => 10000 + crypto.randomInt(90000);
+
 export function closePoll(poll, body) {
   requireAdmin(poll, body);
   if (poll.status !== 'open') throw new HttpError(409, 'This poll is already closed.');
   poll.status = 'closed';
   poll.teams = buildTeams(poll);
-  poll.seed = 10000 + crypto.randomInt(90000);       // the track and the race follow from this
+  poll.seed = newSeed();
   poll.closedAt = new Date().toISOString();
 }
 

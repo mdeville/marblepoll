@@ -70,7 +70,7 @@ function run(track, lineup, rng) {
       if (!marbles.some(o => o.live && Math.abs(o.p.y - p.y) < 0.6 && Math.hypot(o.p.x - p.x, o.p.z - p.z) < 0.6)) {
         const m = waiting.shift();
         world.place(m, p); m.live = true; live++;
-        recorder.enter(world.time, m.n);
+        recorder.enter(world.time, m.n, p);
         if (!waiting.length) gateAt = step + steps(2.5);
       }
     }
