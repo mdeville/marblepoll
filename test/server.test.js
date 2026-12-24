@@ -4,15 +4,20 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 import http from 'node:http';
+import net from 'node:net';
 import { PUBLIC_DIR } from '../server/config.js';
 import { createStore } from '../server/store.js';
+import { createRaces } from '../server/races.js';
 import { createApp } from '../server/app.js';
 
-let server, origin, dataDir;
+let server, origin, dataDir, races;
 before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'marblepoll-test-'));
-  server = http.createServer(createApp({ store: createStore(dataDir), publicDir: PUBLIC_DIR }));
+  const store = createStore(dataDir);
+  races = createRaces({ store, dataDir, run: async () => ({ winner: 1, recording: gzipSync('the race') }) });      // the real one: race.test.js
+  server = http.createServer(createApp({ store, races, publicDir: PUBLIC_DIR }));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = 'http://127.0.0.1:' + server.address().port;
 });
@@ -24,7 +29,7 @@ after(() => {
 const get = path => fetch(origin + path);
 const post = (path, body) => fetch(origin + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
-test('a poll from creation to recorded winner', async () => {
+test('a poll from creation to winner', async () => {
   const made = await (await post('/api/polls', { question: 'Lunch?', options: ['Pizza', 'Sushi'] })).json();
   assert.match(made.id, /^[a-z0-9]{8}$/);
   const at = '/api/polls/' + made.id, key = made.adminKey, voter = 'a'.repeat(32);
@@ -38,12 +43,30 @@ test('a poll from creation to recorded winner', async () => {
   assert.equal(closed.status, 'closed');
   assert.equal(closed.teams[1].marbles, closed.totalMarbles);
 
-  const finished = await (await post(at + '/winner', { key, option: 1 })).json();
+  assert.equal(closed.race, 'running');
+  await races.idle();
+  assert.equal((await (await get(at)).json()).race, 'ready');
+  assert.equal((await get(at + '/race')).status, 403);
+  assert.equal(await (await get(at + '/race?key=' + key)).text(), 'the race');
+
+  assert.equal((await post(at + '/reveal', { key: 'wrong' })).status, 403);
+  const finished = await (await post(at + '/reveal', { key })).json();
   assert.deepEqual(finished.winner, { option: 1, name: 'Sushi' });
+
+  assert.equal(await (await get(at + '/race')).text(), 'the race');
 
   // A second store reading the same folder sees the poll as it was saved.
   assert.equal(createStore(dataDir).load(made.id).status, 'finished');
   assert.equal((await (await get(at)).json()).status, 'finished');
+});
+
+test('a malformed address is refused, and the server lives on', async () => {
+  const answer = await new Promise((resolve, reject) => {
+    const socket = net.connect(server.address().port, '127.0.0.1', () => socket.write('GET // HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'));
+    socket.once('data', data => resolve(String(data))); socket.once('error', reject);
+  });
+  assert.match(answer, /^HTTP\/1.1 400/);
+  assert.equal((await get('/healthz')).status, 200);
 });
 
 test('the API answers errors as JSON', async () => {
@@ -57,7 +80,7 @@ test('the API answers errors as JSON', async () => {
 
 test('pages and static files are served, and nothing outside public/', async () => {
   for (const [path, type] of [['/', 'text/html'], ['/p/abcd2345', 'text/html'], ['/p/abcd2345/admin', 'text/html'], ['/p/abcd2345/race', 'text/html'],
-    ['/css/app.css', 'text/css'], ['/js/pages/index.js', 'text/javascript'], ['/js/race/track/assemble.js', 'text/javascript']]) {
+    ['/css/app.css', 'text/css'], ['/js/pages/index.js', 'text/javascript'], ['/js/race/player.js', 'text/javascript']]) {
     const res = await get(path);
     assert.equal(res.status, 200, path);
     assert.ok(res.headers.get('content-type').startsWith(type), path);

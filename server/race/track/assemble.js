@@ -1,7 +1,7 @@
 // Assembles a whole track from a seed: picks the features, chains modules end to end without letting them run
 // into each other, then adds the posts. Pure data, no rendering and no physics.
-import { V3, Q } from '../lib.js';
-import { FIN_H } from '../constants.js';
+import { V3, Q } from '../../../public/js/race/vec.js';
+import { FIN_H } from '../../../public/js/race/constants.js';
 import { makeRng } from './rng.js';
 import { Builder } from './builder.js';
 import { MODULES } from './modules.js';

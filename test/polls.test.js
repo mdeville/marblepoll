@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TOTAL_MARBLES, MAX_OPTIONS } from '../server/config.js';
-import { createPoll, buildTeams, publicView, vote, closePoll, recordWinner } from '../server/polls.js';
+import { createPoll, buildTeams, publicView, vote, closePoll, setResult, reveal, requireRace } from '../server/polls.js';
 
 const voterId = n => 'voter-' + String(n).padStart(12, '0');
 function pollWith(options, ballots = []) {
@@ -69,18 +69,33 @@ test('a poll goes open, closed, finished, and only the organiser moves it on', (
   const poll = pollWith(['A', 'B'], [[0]]);
   const key = poll.adminKey;
   assert.throws(() => closePoll(poll, { key: 'wrong' }), { status: 403 });
-  assert.throws(() => recordWinner(poll, { key, option: 0 }), { status: 409 });
+  assert.throws(() => reveal(poll, { key }), { status: 409 });
 
   closePoll(poll, { key });
   assert.equal(poll.status, 'closed');
   assert.ok(Number.isInteger(poll.seed));
   assert.throws(() => vote(poll, { voter: voterId(5), choices: [0] }), { status: 409 });
   assert.throws(() => closePoll(poll, { key }), { status: 409 });
-  assert.throws(() => recordWinner(poll, { key, option: 1 }), { status: 400 });      // B has no marble
+  assert.throws(() => reveal(poll, { key }), { status: 409 });                       // the race is still being run
 
-  recordWinner(poll, { key, option: 0 });
+  setResult(poll, 0);
+  assert.equal(poll.status, 'closed');
+  assert.throws(() => reveal(poll, { key: 'wrong' }), { status: 403 });
+  reveal(poll, { key, option: 1 });                                                  // the organiser has no say in who won
   assert.equal(poll.status, 'finished');
   assert.deepEqual(publicView(poll).winner, { option: 0, name: 'A' });
-  recordWinner(poll, { key, option: 0 });                                            // the first result stands
-  assert.equal(poll.status, 'finished');
+});
+
+test('until the organiser has shown the race, nothing gives the winner away', () => {
+  const poll = pollWith(['A', 'B'], [[0]]);
+  closePoll(poll, { key: poll.adminKey });
+  setResult(poll, 0);
+  for (const viewer of [{}, { key: poll.adminKey }]) {
+    const view = publicView(poll, viewer);
+    for (const secret of ['winner', 'result', 'seed']) assert.equal(view[secret], undefined, secret);
+  }
+  assert.throws(() => requireRace(poll, {}), { status: 403 });
+  requireRace(poll, { key: poll.adminKey });
+  reveal(poll, { key: poll.adminKey });
+  requireRace(poll, {});
 });

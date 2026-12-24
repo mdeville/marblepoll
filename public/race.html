@@ -19,17 +19,17 @@
     <button id="next" type="button">Next</button>
     <button id="overview" type="button" aria-pressed="false">Overview</button>
     <button id="pause" type="button" aria-pressed="false">Pause</button>
+    <button id="replay" type="button">Replay</button>
   </div>
   <p class="stats" id="focus"></p>
-  <p class="stats">Round <b id="round">0</b> · <b id="done">0</b> finished</p>
+  <p class="stats"><b id="done">0</b> finished</p>
   <p class="hint" id="recipe"></p>
   <p class="hint"><a id="back" href="/">Back to the poll</a> · Drag to orbit, scroll or pinch to zoom.<span class="keys"> W A S D to move the camera freely, Q and E to lower and raise it, Shift to go faster.</span></p>
 </div>
 <div id="winner" role="status" hidden><p id="winnerLabel">Winner</p><strong><span class="dot" id="winnerDot"></span><span id="winnerName"></span></strong></div>
 <div id="error">The 3D engine could not start in this browser.</div>
 
-<script src="https://cdn.jsdelivr.net/npm/babylonjs@9.40.0/babylon.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/cannon@0.6.2/build/cannon.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/babylonjs@9.40.0/babylon.js" integrity="sha384-mdnVsGJ6suVHrFvTeLjfryAQIDQon85SwJnFnIYop1mb0jmeURr46W+fUfFtBg41" crossorigin="anonymous"></script>
 <script type="module" src="/js/pages/race.js"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 // The closest-point routine behind the marble-against-mesh collisions, checked against brute force.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { closestOnTriangle } from '../public/js/race/triangle.js';
+import { closestOnTriangle } from '../server/race/triangle.js';
 
 // Deterministic random numbers, so a failure can be reproduced.
 let state = 12345;

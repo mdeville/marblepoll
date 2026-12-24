@@ -32,10 +32,11 @@ function render(poll) {
     showWinner($('winner'), poll);
     $('race').textContent = 'Watch a replay';
     $('race').classList.remove('primary');
-    $('help').textContent = 'The result is recorded and shown to the voters. A replay runs the physics again, so its marbles may fall differently.';
+    $('raceActions').hidden = poll.race === 'none';
+    $('help').textContent = 'The result is shown to the voters, who can watch the same race again.';
     clearInterval(timer);
   } else {
-    $('help').textContent = 'The race runs in your browser: share your screen if people want to watch. The first marble to reach the bins wins for its team, and the result is then shown on the voting page.';
+    $('help').textContent = 'The race is decided when the poll ends, and plays on your screen first: share it if people want to watch. The first marble to reach the bins wins for its team, and the voting page shows the result as soon as you have seen it.';
   }
 }
 
