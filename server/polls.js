@@ -1,4 +1,4 @@
-// The rules of a poll: open -> closed (teams built) -> finished (winner recorded). These functions check a request
+// The rules of a poll: open -> closed (teams built, race run) -> finished (winner shown). These functions check a request
 // and change the poll object in memory; saving it is the caller's job.
 import crypto from 'node:crypto';
 import { HttpError, bad } from './errors.js';
@@ -20,7 +20,7 @@ export function createPoll(id, body) {
   if (new Set(options.map(o => o.toLowerCase())).size !== options.length) throw bad('Two options have the same name.');
   return {
     id, adminKey: crypto.randomBytes(18).toString('base64url'), question, options,
-    status: 'open', votes: {}, teams: null, seed: null, winner: null, createdAt: new Date().toISOString()
+    status: 'open', votes: {}, teams: null, seed: null, result: null, winner: null, createdAt: new Date().toISOString()
   };
 }
 
@@ -65,7 +65,7 @@ export function publicView(poll, { key, voter } = {}) {
   };
   // Voters do not see the running count while the poll is open, so it cannot steer their vote.
   if (isAdmin || poll.status !== 'open') view.counts = countVotes(poll);
-  if (poll.status !== 'open') { view.teams = poll.teams; view.seed = poll.seed; }
+  if (poll.status !== 'open') view.teams = poll.teams;        // not the seed: it gives the winner away
   if (poll.status === 'finished') view.winner = poll.winner;
   if (typeof voter === 'string' && voter && Object.hasOwn(poll.votes, voter)) view.myChoices = poll.votes[voter];
   return view;
@@ -82,22 +82,36 @@ export function vote(poll, body) {
   poll.votes[body.voter] = choices;
 }
 
+// The track and the race follow from the seed.
+export const newSeed = () => 10000 + crypto.randomInt(90000);
+
 export function closePoll(poll, body) {
   requireAdmin(poll, body);
   if (poll.status !== 'open') throw new HttpError(409, 'This poll is already closed.');
   poll.status = 'closed';
   poll.teams = buildTeams(poll);
-  poll.seed = 10000 + crypto.randomInt(90000);       // the race page builds the track from this
+  poll.seed = newSeed();
   poll.closedAt = new Date().toISOString();
 }
 
-export function recordWinner(poll, body) {
+// The outcome of the race, run on the server. Nobody is told until the organiser has shown the race: see reveal.
+export function setResult(poll, option) {
+  const team = poll.teams.find(t => t.option === option);
+  poll.result = { option: team.option, name: team.name };
+}
+
+// The organiser's screen has shown the first marble home: from now on everyone may see the winner and the race.
+export function reveal(poll, body) {
   requireAdmin(poll, body);
-  if (poll.status === 'open') throw new HttpError(409, 'Close the poll before the race.');
-  if (poll.status === 'finished') return;            // the first result stands
-  const team = poll.teams.find(t => t.option === body.option);
-  if (!team || team.marbles === 0) throw bad('That option has no marble in the race.');
+  if (poll.status === 'finished') return;
+  if (!poll.result) throw new HttpError(409, 'The race has not been run yet.');
   poll.status = 'finished';
-  poll.winner = { option: team.option, name: team.name };
+  poll.winner = poll.result;
   poll.finishedAt = new Date().toISOString();
+}
+
+// Who may fetch the recording: anyone once the poll is finished, before that only the organiser.
+export function requireRace(poll, body) {
+  if (poll.status !== 'finished') requireAdmin(poll, body);
+  if (!poll.result) throw new HttpError(404, 'There is no recording of this race.');
 }

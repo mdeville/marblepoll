@@ -1,11 +1,13 @@
-# No build step and no npm dependencies: the image is Node plus the source.
+# No build step: the image is Node, the physics engine and the source.
 FROM node:26-alpine
-ENV NODE_ENV=production PORT=3000 DATA_DIR=/data
+# TRUST_PROXY=1: made to run behind one reverse proxy (Coolify's). Set it to 0 when the port is open to the internet.
+ENV NODE_ENV=production PORT=3000 DATA_DIR=/data TRUST_PROXY=1
 WORKDIR /app
-COPY package.json ./
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
 COPY server ./server
 COPY public ./public
-# Polls are JSON files in /data: mount a persistent volume there to keep them across deployments.
+# Polls and recorded races are files in /data: mount a persistent volume there to keep them across deployments.
 RUN mkdir -p /data && chown node:node /data
 VOLUME /data
 USER node

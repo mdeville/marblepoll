@@ -5,10 +5,15 @@
   "description": "Polls decided by a marble race",
   "license": "UNLICENSED",
   "type": "module",
-  "engines": { "node": ">=26" },
+  "engines": {
+    "node": ">=26"
+  },
   "scripts": {
     "start": "node server/main.js",
     "dev": "node --watch server/main.js",
     "test": "node --test"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-deterministic-compat": "^0.21.0"
   }
 }

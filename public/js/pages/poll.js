@@ -34,10 +34,10 @@ function render(poll) {
     $('closedTitle').textContent = 'Teams';
     $('closedText').textContent = votersText(poll.voters);
     $('replayLink').href = '/p/' + poll.id + '/race';
-    $('replay').hidden = false;
+    $('replay').hidden = poll.race === 'none';
     clearInterval(timer);
   } else {
-    $('closedText').textContent = votersText(poll.voters) + ' The organiser is about to run the race; the winner will show up here.';
+    $('closedText').textContent = votersText(poll.voters) + ' The organiser is about to show the race; the winner will show up here.';
   }
 }
 function voted() {
